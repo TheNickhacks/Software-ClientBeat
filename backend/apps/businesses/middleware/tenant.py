@@ -9,9 +9,18 @@ class TenantMiddleware(MiddlewareMixin):
         request.negocios_qs = None
         request.rol_actual_negocio = None
 
-        # Omitir consultas a la BD en archivos estáticos/media/favicon
+        # Omitir consultas a la BD en archivos estáticos/media/favicon y rutas que no requieren tenant
         path = request.path_info
-        if path.startswith(('/static/', '/media/', '/favicon.ico')):
+        if path.startswith((
+            '/static/',
+            '/media/',
+            '/favicon.ico',
+            '/geo/',
+            '/legal/',
+            '/billing/flow/webhook/',
+            '/e/',
+            '/admin-panel/',
+        )):
             return
 
         if not getattr(request, 'user', None) or not request.user.is_authenticated:

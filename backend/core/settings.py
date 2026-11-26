@@ -144,20 +144,25 @@ MEDIA_ROOT = BASE_DIR / 'media'
 
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 
-REDIS_URL = env.str('REDIS_URL', default='')
+REDIS_URL = env.str('REDIS_URL', default='').strip()
+_redis_valido = bool(
+    REDIS_URL
+    and (REDIS_URL.startswith('redis://') or REDIS_URL.startswith('rediss://'))
+    and 'your_' not in REDIS_URL
+    and (not DEBUG or not REDIS_URL.startswith('redis://redis'))
+)
 CACHES = {
     "default": {
         "BACKEND": "django_redis.cache.RedisCache",
-        "LOCATION": REDIS_URL or 'redis://localhost:6379/0',
+        "LOCATION": REDIS_URL,
         "OPTIONS": {
             "CLIENT_CLASS": "django_redis.client.DefaultClient",
-            "SOCKET_CONNECT_TIMEOUT": 5 if not DEBUG else None,
-            "SOCKET_TIMEOUT": 5 if not DEBUG else None,
+            "SOCKET_CONNECT_TIMEOUT": 2,
+            "SOCKET_TIMEOUT": 2,
+            "IGNORE_EXCEPTIONS": True,
         },
         "KEY_PREFIX": "clientbeat",
-    } if REDIS_URL and (
-        REDIS_URL.startswith('redis://localhost') or REDIS_URL.startswith('redis://127.0.0.1')
-    ) else {
+    } if _redis_valido else {
         "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
     }
 }
@@ -202,8 +207,11 @@ CORS_ALLOWED_ORIGINS = [
     "http://localhost:3000",
     "http://localhost:8000",
     "http://127.0.0.1:8000",
+    "https://clientbeat.cl",
+    "https://www.clientbeat.cl",
 ]
 CORS_ALLOW_CREDENTIALS = True
+SECURE_REFERRER_POLICY = 'same-origin'
 
 EMAIL_HOST = env('EMAIL_HOST', default='smtp.gmail.com')
 EMAIL_PORT = env.int('EMAIL_PORT', default=587)

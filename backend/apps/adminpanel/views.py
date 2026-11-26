@@ -1133,22 +1133,39 @@ class AdminPanelUsuariosListView(AdminSoporteRequiredMixin, ListView):
 class AdminPanelUsuarioCambiarRolView(AdminSoporteRequiredMixin, View):
     def post(self, request, pk):
         usuario = get_object_or_404(User, pk=pk)
+        if usuario.id == request.user.id:
+            messages.error(request, '❌ No puedes modificar tu propio rol.')
+            return redirect('adminpanel:usuarios')
         if usuario.is_superuser and not request.user.is_superuser:
             messages.error(request, '❌ No puedes cambiar el rol de un SuperUser.')
             return redirect('adminpanel:usuarios')
-        nuevo_rol = request.POST.get('rol', '').strip()
-        if nuevo_rol not in [c[0] for c in User.RolChoices.choices]:
-            messages.error(request, '❌ Rol inválido.')
-            return redirect('adminpanel:usuarios')
-        datos_antes = {'rol': usuario.rol}
-        usuario.rol = nuevo_rol
-        usuario.save()
+
+        nuevo_rol = (request.POST.get('rol') or request.POST.get('nuevo_rol') or '').strip()
+        if nuevo_rol == 'SUPERUSER':
+            if not request.user.is_superuser:
+                messages.error(request, '❌ Solo un SuperUser puede asignar permisos de SuperUser.')
+                return redirect('adminpanel:usuarios')
+            datos_antes = {'rol': usuario.rol, 'is_superuser': usuario.is_superuser, 'is_staff': usuario.is_staff}
+            usuario.is_superuser = True
+            usuario.is_staff = True
+            usuario.rol = User.RolChoices.ADMIN_SOPORTE
+            usuario.save()
+        else:
+            if nuevo_rol not in [c[0] for c in User.RolChoices.choices]:
+                messages.error(request, '❌ Rol inválido.')
+                return redirect('adminpanel:usuarios')
+            datos_antes = {'rol': usuario.rol, 'is_superuser': usuario.is_superuser, 'is_staff': usuario.is_staff}
+            usuario.rol = nuevo_rol
+            usuario.is_superuser = False
+            usuario.is_staff = (nuevo_rol == User.RolChoices.ADMIN_SOPORTE)
+            usuario.save()
+
         _auditar(
             request, AccionAuditoriaChoices.CAMBIAR_ROL, ModuloAuditoriaChoices.USUARIOS, usuario,
             descripcion=f'Cambiar rol {usuario.email}: {datos_antes["rol"]} → {nuevo_rol}',
-            datos_antes=datos_antes, datos_despues={'rol': nuevo_rol},
+            datos_antes=datos_antes, datos_despues={'rol': usuario.rol, 'is_superuser': usuario.is_superuser, 'is_staff': usuario.is_staff},
         )
-        messages.success(request, f'✅ Rol actualizado a {usuario.get_rol_display()}.')
+        messages.success(request, f'✅ Rol actualizado a {nuevo_rol}.')
         return redirect('adminpanel:usuarios')
 
 
@@ -1156,6 +1173,9 @@ class AdminPanelUsuarioCambiarRolView(AdminSoporteRequiredMixin, View):
 class AdminPanelUsuarioCambiarEstadoView(AdminSoporteRequiredMixin, View):
     def post(self, request, pk):
         usuario = get_object_or_404(User, pk=pk)
+        if usuario.id == request.user.id:
+            messages.error(request, '❌ No puedes desactivar tu propia cuenta.')
+            return redirect('adminpanel:usuarios')
         if usuario.is_superuser and not request.user.is_superuser:
             messages.error(request, '❌ No puedes desactivar a un SuperUser.')
             return redirect('adminpanel:usuarios')
@@ -1175,22 +1195,28 @@ class AdminPanelUsuarioCambiarEstadoView(AdminSoporteRequiredMixin, View):
 
 @method_decorator(require_POST, name='dispatch')
 class AdminPanelUsuarioResetClaveView(AdminSoporteRequiredMixin, View):
-    """Resetear clave manualmente: setea ClienBeat2026! y fuerza cambio (marca is_active + envía notas)."""
+    """Resetea clave generando una contraseña aleatoria segura y la envía por correo electrónico."""
     def post(self, request, pk):
+        import secrets
+        from apps.accounts.views import enviar_email_seguridad_password
         usuario = get_object_or_404(User, pk=pk)
         if usuario.is_superuser and not request.user.is_superuser:
             messages.error(request, '❌ No puedes resetear la clave de un SuperUser.')
             return redirect('adminpanel:usuarios')
-        nueva = request.POST.get('nueva_clave', '').strip() or 'ClienBeat2026!'
+        nueva = request.POST.get('nueva_clave', '').strip() or f'CB-{secrets.token_urlsafe(8)[:10]}'
         usuario.set_password(nueva)
         usuario.save()
+        try:
+            enviar_email_seguridad_password(usuario, tipo='reset_admin', clave_temporal=nueva)
+        except Exception:
+            pass
         _auditar(
             request, AccionAuditoriaChoices.RESETEAR_CLAVE, ModuloAuditoriaChoices.USUARIOS, usuario,
             descripcion=f'Resetear clave usuario {usuario.email}',
             datos_despues={'long_clave': len(nueva)},
-            notas='Clave reseteada manualmente por Admin Soporte.',
+            notas='Clave temporal generada y enviada por correo por Admin Soporte.',
         )
-        messages.success(request, f'🔑 Clave reseteada. Nueva: <code>{nueva}</code>')
+        messages.success(request, f'🔑 Clave reiniciada para {usuario.email} y enviada de forma segura a su correo electrónico.')
         return redirect('adminpanel:usuarios')
 
 
@@ -2343,18 +2369,6 @@ class AdminPreviewClienteView(AdminSoporteRequiredMixin, View):
         return redirect('/dashboard/?admin_preview=1')
 
 
-class AdminPanelPlanMarcarDefaultView(AdminSoporteRequiredMixin, View):
-    def post(self, request, pk):
-        plan = get_object_or_404(Plan, pk=pk)
-        with transaction.atomic():
-            Plan.objects.all().update(es_plan_default=False)
-            plan.es_plan_default = True
-            plan.save()
-        _auditar(request, AccionAuditoriaChoices.MARCAR_DEFAULT, ModuloAuditoriaChoices.PLANES, plan, descripcion=f'Marcar plan default {plan.nombre}')
-        messages.success(request, f'Ahora el plan default es "{plan.nombre}".')
-        return redirect('adminpanel:planes_editar')
-
-
 class AdminPanelSuscripcionCreateView(AdminSoporteRequiredMixin, View):
     def get(self, request):
         negocio_id = request.GET.get('negocio_id')
@@ -2387,108 +2401,6 @@ class AdminPanelSuscripcionCreateView(AdminSoporteRequiredMixin, View):
         _auditar(request, AccionAuditoriaChoices.CREAR, ModuloAuditoriaChoices.SUSCRIPCIONES, nueva_sus, descripcion=f'Asignó plan {plan.nombre} a {negocio.nombre}')
         messages.success(request, f'Suscripción al plan "{plan.nombre}" asignada correctamente a {negocio.nombre}.')
         return redirect('adminpanel:negocio_detalle', pk=negocio.id)
-
-
-# ==============================
-# GESTIÓN DE USUARIOS
-# ==============================
-class AdminPanelUsuariosListView(AdminSoporteRequiredMixin, View):
-    def get(self, request):
-        q = request.GET.get('q', '').strip()
-        rol = request.GET.get('rol', '').strip()
-
-        users_qs = User.objects.all().order_by('-date_joined')
-        if q:
-            users_qs = users_qs.filter(Q(email__icontains=q) | Q(first_name__icontains=q) | Q(last_name__icontains=q))
-        if rol == 'SUPERUSER':
-            users_qs = users_qs.filter(is_superuser=True)
-        elif rol == 'ADMIN_SOPORTE':
-            users_qs = users_qs.filter(is_staff=True, is_superuser=False)
-        elif rol == 'DUENO':
-            users_qs = users_qs.filter(negocios__isnull=False)
-
-        context = {
-            'menu': modulos_menu(request),
-            'menu_activo': 'usuarios',
-            'seccion_titulo': 'Gestión de Usuarios de la Plataforma',
-            'usuarios': users_qs,
-            'q': q,
-            'rol_filtro': rol,
-        }
-        return render(request, 'admin_panel/usuarios_list.html', context)
-
-
-class AdminPanelUsuarioCambiarRolView(AdminSoporteRequiredMixin, View):
-    def post(self, request, pk):
-        target_user = get_object_or_404(User, pk=pk)
-        nuevo_rol = request.POST.get('nuevo_rol')
-
-        if nuevo_rol == 'SUPERUSER':
-            target_user.is_superuser = True
-            target_user.is_staff = True
-        elif nuevo_rol == 'ADMIN_SOPORTE':
-            target_user.is_superuser = False
-            target_user.is_staff = True
-        else:
-            target_user.is_superuser = False
-            target_user.is_staff = False
-        target_user.save()
-
-        _auditar(request, AccionAuditoriaChoices.CAMBIAR_ROL, ModuloAuditoriaChoices.USUARIOS, target_user, descripcion=f'Cambió rol a {nuevo_rol}')
-        messages.success(request, f'Rol del usuario {target_user.email} actualizado a {nuevo_rol}.')
-        return redirect('adminpanel:usuarios')
-
-
-class AdminPanelUsuarioCambiarEstadoView(AdminSoporteRequiredMixin, View):
-    def post(self, request, pk):
-        target_user = get_object_or_404(User, pk=pk)
-        target_user.is_active = not target_user.is_active
-        target_user.save()
-
-        accion = AccionAuditoriaChoices.ACTIVAR if target_user.is_active else AccionAuditoriaChoices.DESACTIVAR
-        _auditar(request, accion, ModuloAuditoriaChoices.USUARIOS, target_user, descripcion=f'Cambió estado a {"ACTIVO" if target_user.is_active else "INACTIVO"}')
-        messages.success(request, f'Usuario {target_user.email} ahora está {"ACTIVO" if target_user.is_active else "DESACTIVADO"}.')
-        return redirect('adminpanel:usuarios')
-
-
-class AdminPanelUsuarioResetClaveView(AdminSoporteRequiredMixin, View):
-    def post(self, request, pk):
-        import secrets
-        from apps.accounts.views import enviar_email_seguridad_password
-        target_user = get_object_or_404(User, pk=pk)
-        nueva_clave = f"CB-{secrets.token_urlsafe(6)[:8]}"
-        target_user.set_password(nueva_clave)
-        target_user.save()
-        enviar_email_seguridad_password(target_user, tipo='reset_admin', clave_temporal=nueva_clave)
-
-        _auditar(request, AccionAuditoriaChoices.RESETEAR_CLAVE, ModuloAuditoriaChoices.USUARIOS, target_user, descripcion='Reset clave por Admin Soporte')
-        messages.success(request, f'Clave reiniciada para {target_user.email} y enviada por correo electrónico. La nueva clave temporal es: {nueva_clave}')
-        return redirect('adminpanel:usuarios')
-
-
-# ==============================
-# PLANTILLAS GLOBAL ENCUESTAS
-# ==============================
-class AdminPanelPlantillasListView(AdminSoporteRequiredMixin, View):
-    def get(self, request):
-        plantillas = PlantillaEncuesta.objects.filter(negocio__isnull=True).order_by('orden', 'nombre')
-        context = {
-            'menu': modulos_menu(request),
-            'menu_activo': 'plantillas',
-            'seccion_titulo': 'Plantillas de Encuestas Predeterminadas',
-            'plantillas': plantillas,
-        }
-        return render(request, 'admin_panel/plantillas_list.html', context)
-
-
-class AdminPanelPlantillaToggleActivaView(AdminSoporteRequiredMixin, View):
-    def post(self, request, pk):
-        plantilla = get_object_or_404(PlantillaEncuesta, pk=pk)
-        plantilla.activa = not plantilla.activa
-        plantilla.save()
-        _auditar(request, AccionAuditoriaChoices.EDITAR, ModuloAuditoriaChoices.PLANTILLAS_ENCUESTAS, plantilla, descripcion=f'Toggle activa={plantilla.activa}')
-        messages.success(request, f'Plantilla "{plantilla.nombre}" ahora está {"ACTIVA" if plantilla.activa else "INACTIVA"}.')
-        return redirect('adminpanel:plantillas')
 
 
 # ==============================

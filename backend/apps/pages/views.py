@@ -507,10 +507,11 @@ def dashboard(request):
         # Volver a calcular (cache-safe) para saber si realmente está incompleto o ya lo completó aparte
         if onboarding_pendiente(request.user, session=None):
             paso, msg = onboarding_siguiente_paso(request.user, session=None)
+            paso_destino = max(2, paso) if paso < 4 else 2
             onboarding_incompleto = {
-                'paso': paso,
+                'paso': paso_destino,
                 'mensaje': msg,
-                'url': f'/accounts/onboarding/?paso={paso}',
+                'url': f'/accounts/onboarding/?paso={paso_destino}&retomar=1',
             }
 
 
@@ -2045,10 +2046,12 @@ def exportar_matriz_qr_excel(request):
 
 
 def legal(request, slug):
-
-    data = _CONTENIDOS_LEGALES.get(slug)
-    if not data:
-        data = _CONTENIDOS_LEGALES['terminos']
+    alias_map = {
+        'terms': 'terminos',
+        'privacy': 'privacidad',
+    }
+    slug_norm = alias_map.get((slug or '').lower(), (slug or '').lower())
+    data = _CONTENIDOS_LEGALES.get(slug_norm) or _CONTENIDOS_LEGALES['terminos']
     ctx = {
         'titulo': data['titulo'],
         'fecha_actualizacion': data['fecha'],

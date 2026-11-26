@@ -96,9 +96,12 @@
         <a href="mailto:contactoclientbeat@gmail.com?subject=Ayuda%20Regularizacion%20Cuenta%20{{ negocio.nombre|urlencode }}" class="hover:text-cbblue font-semibold flex items-center gap-1.5 transition">
           <i class="fa fa-life-ring"></i> Contactar Soporte ClientBeat
         </a>
-        <a href="/accounts/logout/" class="text-slate-400 hover:text-slate-700 font-semibold flex items-center gap-1.5 transition">
-          <i class="fa fa-arrow-right-from-bracket"></i> Cerrar Sesión
-        </a>
+        <form method="post" action="/accounts/logout/" class="inline">
+          {% csrf_token %}
+          <button type="submit" class="text-slate-400 hover:text-slate-700 font-semibold flex items-center gap-1.5 transition bg-transparent border-0 cursor-pointer p-0">
+            <i class="fa fa-arrow-right-from-bracket"></i> Cerrar Sesión
+          </button>
+        </form>
       </div>
 
     </div>

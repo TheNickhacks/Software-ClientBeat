@@ -315,7 +315,7 @@ def onboarding_siguiente_paso(usuario, session=None):
         .order_by('-fecha_creacion')
         .first()
     )
-    paso = 1
+    paso = 2
     explicacion = 'Solo cuenta creada — completa datos negocio (Paso 2)'
     if n is not None:
         p1 = bool(getattr(n, 'onboarding_paso1_completo', False))

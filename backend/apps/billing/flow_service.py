@@ -79,7 +79,9 @@ class FlowService:
             ).hexdigest()
             return hmac.compare_digest(header_signature.strip(), firma_body)
 
-        return True
+        # Rechazar por defecto si estamos en modo real y no llegó ninguna firma válida
+        logger.warning("[FlowService] Webhook rechazado: no contiene parámetro 's' ni cabecera X-Flow-Signature.")
+        return False
 
     def _request_post(self, endpoint: str, params: Dict[str, Any]) -> Dict[str, Any]:
         """Ejecuta una petición POST a la API de Flow con firma digital."""

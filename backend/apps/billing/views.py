@@ -431,38 +431,51 @@ class RetornoRegistroTarjetaFlowView(View):
 
         if estado_tarjeta.get('status_str') == 'REGISTRADA' or str(estado_tarjeta.get('status')) == '1':
             if suscripcion:
-                # 1. Guardar tarjeta enrolada
-                suscripcion.tarjeta_enrolada = True
-                suscripcion.tarjeta_tipo = estado_tarjeta.get('creditCardType') or 'Tarjeta'
-                suscripcion.tarjeta_ultimos_4 = str(estado_tarjeta.get('last4CardDigits') or '****')[-4:]
+                from django.db import transaction
+                with transaction.atomic():
+                    suscripcion = Suscripcion.objects.select_for_update().get(pk=suscripcion.pk)
+                    # Idempotencia: si ya procesamos este token o la suscripción ya está activa con tarjeta enrolada
+                    ya_procesado = Pago.objects.filter(
+                        suscripcion=suscripcion,
+                        tipo_cobro=TipoCobroChoices.REGISTRO_INICIAL,
+                        estado=EstadoPagoChoices.APROBADO,
+                        datos_webhook__token=token,
+                    ).exists()
+                    if not ya_procesado:
+                        # 1. Guardar tarjeta enrolada
+                        suscripcion.tarjeta_enrolada = True
+                        suscripcion.tarjeta_tipo = estado_tarjeta.get('creditCardType') or 'Tarjeta'
+                        suscripcion.tarjeta_ultimos_4 = str(estado_tarjeta.get('last4CardDigits') or '****')[-4:]
 
-                # 2. Activar la Suscripción Recurrente en Flow
-                sub_flow = flow_service.crear_suscripcion(
-                    customer_id=suscripcion.flow_customer_id,
-                    plan_id=suscripcion.flow_plan_id,
-                )
-                if sub_flow.get('subscriptionId'):
-                    suscripcion.flow_subscription_id = sub_flow.get('subscriptionId')
-                suscripcion.estado = EstadoSuscripcionChoices.ACTIVA
-                suscripcion.fecha_vencimiento = timezone.now() + timedelta(days=30)
-                suscripcion.proximo_ciclo = timezone.now() + timedelta(days=30)
-                suscripcion.intentos_cobro_fallidos = 0
-                suscripcion.save()
+                        # 2. Activar la Suscripción Recurrente en Flow (si aún no tiene ID)
+                        sub_flow = {}
+                        if not suscripcion.flow_subscription_id:
+                            sub_flow = flow_service.crear_suscripcion(
+                                customer_id=suscripcion.flow_customer_id,
+                                plan_id=suscripcion.flow_plan_id,
+                            )
+                            if sub_flow.get('subscriptionId'):
+                                suscripcion.flow_subscription_id = sub_flow.get('subscriptionId')
+                        suscripcion.estado = EstadoSuscripcionChoices.ACTIVA
+                        suscripcion.fecha_vencimiento = timezone.now() + timedelta(days=30)
+                        suscripcion.proximo_ciclo = timezone.now() + timedelta(days=30)
+                        suscripcion.intentos_cobro_fallidos = 0
+                        suscripcion.save()
 
-                # 3. Registrar el Pago de Activación
-                cant_locales = suscripcion.negocio.locales.filter(estado='ACTIVO').count() or 1
-                monto = suscripcion.plan.calcular_monto_mensual(cant_locales)
-                Pago.objects.create(
-                    suscripcion=suscripcion,
-                    flow_order_id=f"SUB-ACT-{str(suscripcion.id)[:8]}-{int(timezone.now().timestamp())}",
-                    tipo_cobro=TipoCobroChoices.REGISTRO_INICIAL,
-                    monto=monto,
-                    estado=EstadoPagoChoices.APROBADO,
-                    fecha_pago=timezone.now(),
-                    firma_validada=True,
-                    datos_webhook={'registro_tarjeta': estado_tarjeta, 'suscripcion_flow': sub_flow}
-                )
-                enviar_email_evento_facturacion(suscripcion, 'activacion', monto=monto)
+                        # 3. Registrar el Pago de Activación
+                        cant_locales = suscripcion.negocio.locales.filter(estado='ACTIVO').count() or 1
+                        monto = suscripcion.plan.calcular_monto_mensual(cant_locales)
+                        Pago.objects.create(
+                            suscripcion=suscripcion,
+                            flow_order_id=f"SUB-ACT-{str(suscripcion.id)[:8]}-{int(timezone.now().timestamp())}",
+                            tipo_cobro=TipoCobroChoices.REGISTRO_INICIAL,
+                            monto=monto,
+                            estado=EstadoPagoChoices.APROBADO,
+                            fecha_pago=timezone.now(),
+                            firma_validada=True,
+                            datos_webhook={'token': token, 'registro_tarjeta': estado_tarjeta, 'suscripcion_flow': sub_flow}
+                        )
+                        enviar_email_evento_facturacion(suscripcion, 'activacion', monto=monto)
 
             if request.user.is_authenticated:
                 messages.success(request, '🎉 ¡Tu tarjeta ha sido registrada exitosamente! Tu suscripción ClientBeat está activa.')
@@ -478,8 +491,7 @@ class IniciarPagoFlowView(LoginRequiredMixin, View):
     Ruta legacy / fallback: Redirige automáticamente al flujo de Suscripción Recurrente.
     """
     def post(self, request, *args, **kwargs):
-        view = IniciarSuscripcionFlowView()
-        return view.post(request, *args, **kwargs)
+        return IniciarSuscripcionFlowView.as_view()(request, *args, **kwargs)
 
 
 @method_decorator(csrf_exempt, name='dispatch')
@@ -549,17 +561,21 @@ class WebhookPagoFlowView(View):
                 pago = Pago.objects.filter(datos_webhook__icontains=token).first()
 
             if pago and estado_info.get('status_str') == 'PAGADO':
-                pago.estado = EstadoPagoChoices.APROBADO
-                pago.fecha_pago = timezone.now()
-                pago.datos_webhook.update(estado_info)
-                pago.save()
+                from django.db import transaction
+                with transaction.atomic():
+                    pago = Pago.objects.select_for_update().get(pk=pago.pk)
+                    if pago.estado != EstadoPagoChoices.APROBADO:
+                        pago.estado = EstadoPagoChoices.APROBADO
+                        pago.fecha_pago = timezone.now()
+                        pago.datos_webhook = {**(pago.datos_webhook or {}), **estado_info}
+                        pago.save()
 
-                suscripcion = pago.suscripcion
-                suscripcion.estado = EstadoSuscripcionChoices.ACTIVA
-                suscripcion.fecha_vencimiento = timezone.now() + timedelta(days=30)
-                suscripcion.proximo_ciclo = timezone.now() + timedelta(days=30)
-                suscripcion.intentos_cobro_fallidos = 0
-                suscripcion.save()
+                        suscripcion = pago.suscripcion
+                        suscripcion.estado = EstadoSuscripcionChoices.ACTIVA
+                        suscripcion.fecha_vencimiento = timezone.now() + timedelta(days=30)
+                        suscripcion.proximo_ciclo = timezone.now() + timedelta(days=30)
+                        suscripcion.intentos_cobro_fallidos = 0
+                        suscripcion.save()
 
                 return JsonResponse({'status': 'ok', 'message': 'Pago confirmado correctamente'})
 
@@ -591,25 +607,37 @@ class WebhookPagoFlowView(View):
 
         # Manejo de eventos del ciclo mensual
         if evento in ['invoice.paid', 'payment.paid']:
-            # Cobro exitoso del nuevo mes
-            suscripcion.estado = EstadoSuscripcionChoices.ACTIVA
-            suscripcion.fecha_vencimiento = timezone.now() + timedelta(days=30)
-            suscripcion.proximo_ciclo = timezone.now() + timedelta(days=30)
-            suscripcion.intentos_cobro_fallidos = 0
-            suscripcion.save()
+            from django.db import transaction
+            invoice_id = payload.get('invoiceId')
+            with transaction.atomic():
+                suscripcion = Suscripcion.objects.select_for_update().get(pk=suscripcion.pk)
+                if invoice_id and Pago.objects.filter(
+                    suscripcion=suscripcion,
+                    flow_invoice_id=invoice_id,
+                    estado=EstadoPagoChoices.APROBADO,
+                ).exists():
+                    logger.info("[Flow Webhook] Invoice %s ya procesado (idempotente).", invoice_id)
+                    return JsonResponse({'status': 'ok', 'message': 'Renovación ya procesada'})
 
-            monto = int(payload.get('amount') or suscripcion.plan.precio_clp or 0)
-            Pago.objects.create(
-                suscripcion=suscripcion,
-                flow_order_id=payload.get('invoiceId') or f"REC-{int(timezone.now().timestamp())}",
-                flow_invoice_id=payload.get('invoiceId'),
-                tipo_cobro=TipoCobroChoices.CICLO_RECURRENTE,
-                monto=monto,
-                estado=EstadoPagoChoices.APROBADO,
-                fecha_pago=timezone.now(),
-                firma_validada=firma_ok,
-                datos_webhook=payload
-            )
+                # Cobro exitoso del nuevo mes
+                suscripcion.estado = EstadoSuscripcionChoices.ACTIVA
+                suscripcion.fecha_vencimiento = timezone.now() + timedelta(days=30)
+                suscripcion.proximo_ciclo = timezone.now() + timedelta(days=30)
+                suscripcion.intentos_cobro_fallidos = 0
+                suscripcion.save()
+
+                monto = int(payload.get('amount') or suscripcion.plan.precio_clp or 0)
+                Pago.objects.create(
+                    suscripcion=suscripcion,
+                    flow_order_id=invoice_id or f"REC-{int(timezone.now().timestamp())}",
+                    flow_invoice_id=invoice_id,
+                    tipo_cobro=TipoCobroChoices.CICLO_RECURRENTE,
+                    monto=monto,
+                    estado=EstadoPagoChoices.APROBADO,
+                    fecha_pago=timezone.now(),
+                    firma_validada=firma_ok,
+                    datos_webhook=payload
+                )
             enviar_email_evento_facturacion(suscripcion, 'renovacion', monto=monto)
             logger.info("[Flow Webhook] Renovación automática exitosa para suscripción %s", suscripcion.id)
             return JsonResponse({'status': 'ok', 'message': 'Renovación procesada'})

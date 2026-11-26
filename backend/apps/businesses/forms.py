@@ -117,10 +117,7 @@ class NegocioOnboardingForm(forms.ModelForm):
         self.fields['telefono'].required = False
         self.fields['email_contacto'].required = False
         self.fields['comuna'].required = True
-        self.fields['provincia'].queryset = Provincia.objects.all()
         self.fields['provincia'].empty_label = 'Selecciona una provincia'
-        self.fields['comuna'].required = True
-        self.fields['comuna'].queryset = Comuna.objects.all()
         self.fields['comuna'].empty_label = 'Selecciona una comuna'
         self.fields['rubro'].required = True
         self.fields['rubro'].queryset = Rubro.objects.filter(activo=True).order_by('tipo', 'orden', 'nombre')
@@ -129,26 +126,58 @@ class NegocioOnboardingForm(forms.ModelForm):
         region_id = self.data.get('neg-region') or self.data.get('region') or self.initial.get('region')
         provincia_id = self.data.get('neg-provincia') or self.data.get('provincia') or self.initial.get('provincia')
 
+        # Evitar tormenta N+1 (1.400+ queries): en GET inicial usar none() porque el JS carga
+        # en cascada; cuando hay filtros, POST o instancia previa, usar siempre select_related().
         if region_id:
             try:
-                self.fields['provincia'].queryset = Provincia.objects.filter(region_id=region_id).order_by('orden', 'nombre')
+                self.fields['provincia'].queryset = (
+                    Provincia.objects.select_related('region')
+                    .filter(region_id=region_id)
+                    .order_by('orden', 'nombre')
+                )
             except (ValueError, TypeError):
-                pass
+                self.fields['provincia'].queryset = Provincia.objects.none()
+        elif self.is_bound:
+            self.fields['provincia'].queryset = Provincia.objects.select_related('region').all()
+        else:
+            self.fields['provincia'].queryset = Provincia.objects.none()
 
         if provincia_id:
             try:
-                self.fields['comuna'].queryset = Comuna.objects.filter(provincia_id=provincia_id).order_by('orden', 'nombre')
+                self.fields['comuna'].queryset = (
+                    Comuna.objects.select_related('provincia', 'provincia__region')
+                    .filter(provincia_id=provincia_id)
+                    .order_by('orden', 'nombre')
+                )
             except (ValueError, TypeError):
-                pass
+                self.fields['comuna'].queryset = Comuna.objects.none()
+        elif self.is_bound:
+            self.fields['comuna'].queryset = Comuna.objects.select_related('provincia', 'provincia__region').all()
+        else:
+            self.fields['comuna'].queryset = Comuna.objects.none()
 
         if self.instance and self.instance.pk and self.instance.acepto_politica_datos:
             self.initial['acepto_politica_datos_check'] = True
-        if self.instance and self.instance.pk and self.instance.comuna:
-            prov = self.instance.comuna.provincia
-            self.initial['provincia'] = prov.id
-            self.initial['region'] = prov.region_id
-            self.fields['provincia'].queryset = Provincia.objects.filter(region=prov.region).order_by('orden', 'nombre')
-            self.fields['comuna'].queryset = Comuna.objects.filter(provincia=prov).order_by('orden', 'nombre')
+        if self.instance and self.instance.pk and self.instance.comuna_id:
+            comuna_inst = (
+                Comuna.objects.select_related('provincia', 'provincia__region')
+                .filter(pk=self.instance.comuna_id)
+                .first()
+            )
+            if comuna_inst:
+                prov = comuna_inst.provincia
+                self.initial['provincia'] = prov.id
+                self.initial['region'] = prov.region_id
+                self.fields['provincia'].queryset = (
+                    Provincia.objects.select_related('region')
+                    .filter(region_id=prov.region_id)
+                    .order_by('orden', 'nombre')
+                )
+                self.fields['comuna'].queryset = (
+                    Comuna.objects.select_related('provincia', 'provincia__region')
+                    .filter(provincia_id=prov.id)
+                    .order_by('orden', 'nombre')
+                )
 
 
 
@@ -298,31 +327,63 @@ class LocalOnboardingForm(forms.ModelForm):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self.fields['provincia'].queryset = Provincia.objects.all()
+        # Usar select_related evita cientos de queries N+1 al renderizar Comuna.__str__()
+        self.fields['provincia'].queryset = Provincia.objects.none()
         self.fields['comuna'].required = True
-        self.fields['comuna'].queryset = Comuna.objects.all()
+        self.fields['comuna'].queryset = (
+            Comuna.objects.select_related('provincia', 'provincia__region')
+            .order_by('provincia__region__orden', 'provincia__orden', 'orden', 'nombre')
+        )
         self.fields['comuna'].empty_label = 'Selecciona una comuna'
+
+        # Si el usuario marca "usar mismos datos del negocio", los inputs del local
+        # pueden venir deshabilitados en el POST y se heredan del negocio en save_local().
+        if self.is_bound and self.data.get('loc-usar_datos_negocio'):
+            self.fields['comuna'].required = False
+            self.fields['direccion'].required = False
 
         region_id = self.data.get('loc-region') or self.data.get('region') or self.initial.get('region')
         provincia_id = self.data.get('loc-provincia') or self.data.get('provincia') or self.initial.get('provincia')
 
         if region_id:
             try:
-                self.fields['provincia'].queryset = Provincia.objects.filter(region_id=region_id).order_by('orden', 'nombre')
+                self.fields['provincia'].queryset = (
+                    Provincia.objects.select_related('region')
+                    .filter(region_id=region_id)
+                    .order_by('orden', 'nombre')
+                )
             except (ValueError, TypeError):
                 pass
         if provincia_id:
             try:
-                self.fields['comuna'].queryset = Comuna.objects.filter(provincia_id=provincia_id).order_by('orden', 'nombre')
+                self.fields['comuna'].queryset = (
+                    Comuna.objects.select_related('provincia', 'provincia__region')
+                    .filter(provincia_id=provincia_id)
+                    .order_by('orden', 'nombre')
+                )
             except (ValueError, TypeError):
                 pass
 
-        if self.instance and self.instance.pk and self.instance.comuna:
-            prov = self.instance.comuna.provincia
-            self.initial['provincia'] = prov.id
-            self.initial['region'] = prov.region_id
-            self.fields['provincia'].queryset = Provincia.objects.filter(region=prov.region).order_by('orden', 'nombre')
-            self.fields['comuna'].queryset = Comuna.objects.filter(provincia=prov).order_by('orden', 'nombre')
+        if self.instance and self.instance.pk and self.instance.comuna_id:
+            comuna_inst = (
+                Comuna.objects.select_related('provincia', 'provincia__region')
+                .filter(pk=self.instance.comuna_id)
+                .first()
+            )
+            if comuna_inst:
+                prov = comuna_inst.provincia
+                self.initial['provincia'] = prov.id
+                self.initial['region'] = prov.region_id
+                self.fields['provincia'].queryset = (
+                    Provincia.objects.select_related('region')
+                    .filter(region_id=prov.region_id)
+                    .order_by('orden', 'nombre')
+                )
+                self.fields['comuna'].queryset = (
+                    Comuna.objects.select_related('provincia', 'provincia__region')
+                    .filter(provincia_id=prov.id)
+                    .order_by('orden', 'nombre')
+                )
 
 
 

@@ -21,11 +21,16 @@ class SubscriptionRequiredMiddleware(MiddlewareMixin):
         '/media/',
         '/favicon.ico',
         '/admin/',
+        '/admin-panel/',
         '/admin-soporte/',
         '/accounts/login/',
         '/accounts/logout/',
+        '/accounts/password-reset/',
         '/accounts/password_reset/',
+        '/accounts/reset/',
+        '/accounts/invitacion/',
         '/accounts/registro/',
+        '/accounts/register/',
         '/accounts/onboarding/',
         '/billing/flow/',
         '/billing/bloqueado/',
@@ -33,6 +38,8 @@ class SubscriptionRequiredMiddleware(MiddlewareMixin):
         '/encuestas/respondida/',
         '/e/',
         '/qr/',
+        '/geo/',
+        '/legal/',
         '/api/encuestas/',
         '/terminos-y-condiciones/',
         '/politica-de-privacidad/',
@@ -73,7 +80,7 @@ class SubscriptionRequiredMiddleware(MiddlewareMixin):
 
         # Si no existe suscripción, redirigir al paso 3 de onboarding
         if not suscripcion:
-            return redirect(f"{reverse('accounts:onboarding')}?paso=3")
+            return redirect(f"{reverse('onboarding')}?paso=3&retomar=1")
 
         # 6. Evaluar bloqueo estricto (Hard Paywall)
         if suscripcion.esta_bloqueada():

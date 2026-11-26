@@ -1,4 +1,5 @@
 import json
+import logging
 from django.shortcuts import render, get_object_or_404, redirect
 from django.views.generic import View, TemplateView
 from django.urls import reverse
@@ -6,10 +7,13 @@ from django.utils.decorators import method_decorator
 from django.views.decorators.csrf import csrf_exempt
 from django.contrib import messages
 from django.contrib.auth.mixins import LoginRequiredMixin
+from django.core.cache import cache
 
 from apps.businesses.models import Local
 from apps.encuestas.models import PlantillaEncuesta
 from apps.encuestas.forms import RespuestaEncuestaPublicaForm, PlantillaEncuestaCustomForm
+
+logger = logging.getLogger('clientbeat')
 
 
 class EncuestaPublicaQRView(View):
@@ -57,6 +61,32 @@ class EncuestaPublicaQRView(View):
 
     def post(self, request, qr_token, *args, **kwargs):
         local = get_object_or_404(Local.objects.select_related('negocio'), qr_token=qr_token, estado='ACTIVO')
+
+        # Protección anti-bot (honeypot): si un bot rellena el campo oculto, descartar silenciosamente
+        if request.POST.get('website_hp'):
+            logger.warning('[EncuestaQR] Bot bloqueado por honeypot en token=%s', qr_token)
+            return redirect(reverse('encuestas:encuesta_gracias', args=[qr_token]))
+
+        # Rate limit ligero por IP + local (máx. 5 envíos cada 10 minutos)
+        client_ip = (
+            request.META.get('HTTP_X_FORWARDED_FOR', '').split(',')[0].strip()
+            or request.META.get('REMOTE_ADDR', 'unknown')
+        )
+        rl_key = f'qr_rl:{qr_token}:{client_ip}'
+        envios = cache.get(rl_key, 0)
+        if envios >= 5:
+            logger.warning('[EncuestaQR] Rate limit excedido para ip=%s token=%s', client_ip, qr_token)
+            plantilla = self._get_plantilla_for_local(local)
+            form = RespuestaEncuestaPublicaForm(plantilla=plantilla)
+            messages.warning(request, 'Ya recibimos varias respuestas desde tu dispositivo. Por favor intenta nuevamente en unos minutos.')
+            return render(request, 'encuestas/encuesta_publica_qr.html', {
+                'local': local,
+                'negocio': local.negocio,
+                'plantilla': plantilla,
+                'form': form,
+                'qr_token': qr_token,
+            }, status=429)
+
         plantilla = self._get_plantilla_for_local(local)
         form = RespuestaEncuestaPublicaForm(request.POST, plantilla=plantilla)
         if not form.is_valid():
@@ -69,19 +99,20 @@ class EncuestaPublicaQRView(View):
             }, status=400)
         metadata = {
             'ua': request.META.get('HTTP_USER_AGENT', '')[:500],
-            'ip': request.META.get('HTTP_X_FORWARDED_FOR', request.META.get('REMOTE_ADDR', ''))[:80],
+            'ip': client_ip[:80],
             'lang': request.META.get('HTTP_ACCEPT_LANGUAGE', '')[:100],
         }
         resp = form.save_respuesta(local=local, plantilla=plantilla, commit=False)
         resp.metadata = {**(resp.metadata or {}), **metadata}
         resp.origen = 'QR_IMPRESO'
         resp.save()
+        cache.set(rl_key, envios + 1, timeout=600)
 
         try:
             from apps.notifications.services import NotificationService
             NotificationService.despachar_alerta_csat_nps(resp)
         except Exception as err_notif:
-            pass
+            logger.warning('[EncuestaQR] Error despachando alerta CSAT/NPS: %s', err_notif)
 
         es_excelente = (
             (resp.nps_puntaje is not None and resp.nps_puntaje >= 9) or
@@ -123,13 +154,23 @@ class ConfigurarPlantillaView(LoginRequiredMixin, View):
                 return miembro.negocio
         return None
 
+    def _get_plan_activo(self, negocio):
+        from apps.billing.models import Suscripcion, Plan
+        sus = (
+            Suscripcion.objects.select_related('plan')
+            .filter(negocio=negocio)
+            .order_by('-fecha_inicio')
+            .first()
+        )
+        return sus.plan if sus and sus.plan else Plan.get_plan_default()
+
     def get(self, request, *args, **kwargs):
         negocio = self.get_negocio(request)
         if not negocio:
             messages.error(request, 'No tienes un negocio asociado para configurar encuestas.')
             return redirect('pages:dashboard')
 
-        plan = getattr(negocio, 'plan', None)
+        plan = self._get_plan_activo(negocio)
         tiene_custom = getattr(plan, 'tiene_encuestas_custom', True) if plan else True
         max_preguntas = getattr(plan, 'max_preguntas_encuesta_custom', 5) if plan else 5
 
@@ -162,7 +203,7 @@ class ConfigurarPlantillaView(LoginRequiredMixin, View):
             messages.error(request, 'No tienes un negocio asociado.')
             return redirect('pages:dashboard')
 
-        plan = getattr(negocio, 'plan', None)
+        plan = self._get_plan_activo(negocio)
         tiene_custom = getattr(plan, 'tiene_encuestas_custom', True) if plan else True
         max_preguntas = getattr(plan, 'max_preguntas_encuesta_custom', 5) if plan else 5
 

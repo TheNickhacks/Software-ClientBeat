@@ -190,9 +190,16 @@ class OnboardingWizardView(View):
         # ======== 2) Roles Admin / Soporte → no onboarding ========
         if request.user.is_authenticated and (request.user.is_superuser or getattr(request.user, 'rol', None) == 'ADMIN_SOPORTE'):
             return redirect('/admin-panel/')
-        # ======== 3) Si usuario MÓDULO OMITIR → permitelo pasar al dashboard ========
+        # ======== 3) Si usuario había omitido el onboarding pero entra aquí explícitamente
+        #             (ej: clic en "Continuar configuración" desde el Dashboard), limpiar el flag
+        #             para permitirle retomar Paso 2 y Paso 3 (elección de plan) sin bucle. ========
         if request.user.is_authenticated and _sesion_esta_omitido(request):
-            return redirect('/dashboard/')
+            if request.GET.get('retomar') == '1' or onboarding_pendiente(request.user, session=None):
+                request.session.pop(OMITIR_KEY, None)
+                request.session.modified = True
+                onboarding_cache_invalidar(request.session, request.user)
+            else:
+                return redirect('/dashboard/')
         # ======== 4) Onboarding completo → dashboard ========
         if request.user.is_authenticated and not onboarding_pendiente(request.user, session=request.session):
             return redirect('/dashboard/')
@@ -502,7 +509,12 @@ class OnboardingWizardView(View):
             request.session.modified = True
             return redirect('/dashboard/?welcome=1')
 
-        aceptar = request.POST.get('aceptar_plan') == '1'
+        plan_id_post = request.POST.get('plan_id')
+        if plan_id_post:
+            request.session['onboarding_plan_id'] = plan_id_post
+            request.session.modified = True
+
+        aceptar = request.POST.get('aceptar_plan') in ('1', 'on', 'true', 'True')
         plan = get_plan_onboarding(request.session.get('onboarding_plan_id'))
         plan_nombre = plan.get_nombre_mostrar() if plan else 'el plan seleccionado'
         if not aceptar:
@@ -515,7 +527,10 @@ class OnboardingWizardView(View):
 
         try:
             with transaction.atomic():
-                resultado = finalizar_onboarding(request, user, negocio, local)
+                resultado = finalizar_onboarding(
+                    request, user, negocio, local,
+                    plan_id=str(plan.id) if plan else None,
+                )
         except IntegrityError:
             from apps.billing.models import Suscripcion
             s = Suscripcion.objects.filter(negocio=negocio).order_by('-fecha_inicio').first()
@@ -578,12 +593,19 @@ class OnboardingWizardView(View):
         if paso == 1:
             ctx['form'] = form if form is not None else RegistroUsuarioForm()
         if paso == 2:
-            ctx['form_negocio'] = form_negocio if form_negocio is not None else NegocioOnboardingForm(prefix='neg')
-            ctx['form_local'] = form_local if form_local is not None else LocalOnboardingForm(prefix='loc')
+            ctx['form_negocio'] = form_negocio if form_negocio is not None else NegocioOnboardingForm(prefix='neg', instance=negocio)
+            ctx['form_local'] = form_local if form_local is not None else LocalOnboardingForm(prefix='loc', instance=local)
         if paso == 3:
             from apps.billing.models import Plan
+            planes_disponibles = list(
+                Plan.objects.filter(activo=True, disponible_para_venta=True)
+                .order_by('orden', 'precio_clp')
+            )
             plan = get_plan_onboarding(request.session.get('onboarding_plan_id'))
+            if plan is None and planes_disponibles:
+                plan = planes_disponibles[0]
             ctx['plan_actual'] = plan
+            ctx['planes_disponibles'] = planes_disponibles
             if plan is None:
                 ctx['error_sin_plan'] = (
                     '⚠️ Lo sentimos, no hay un Plan activo configurado por el momento. '
