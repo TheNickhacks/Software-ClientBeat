@@ -125,10 +125,10 @@
                 </div>
               </li>
               <li class="flex items-start gap-3 p-3 bg-slate-50 rounded-xl">
-                <span class="text-xl">📅</span>
+                <span class="text-xl">💳</span>
                 <div class="min-w-0 flex-1">
-                  <b class="text-slate-800 block">Período gratuito de lanzamiento</b>
-                  <span class="text-slate-600 text-sm">{{ plan_actual.dias_prueba_gratis|default:365 }} días desde hoy</span>
+                  <b class="text-slate-800 block">Activación y facturación</b>
+                  <span class="text-slate-600 text-sm">Pago mensual seguro a través de Flow Chile (activación inmediata)</span>
                 </div>
               </li>
             </ul>
@@ -168,9 +168,9 @@
                 </div>
               {% endif %}
 
-              <div class="bg-gradient-to-r from-amber-50 to-orange-50 border border-amber-200 rounded-xl p-3 text-center">
-                <span class="text-sm font-bold text-amber-800">
-                  🎁 {{ plan_actual.dias_prueba_gratis|default:365 }} días GRATIS por ser parte del lanzamiento
+              <div class="bg-gradient-to-r from-blue-50 to-indigo-50 border border-indigo-200 rounded-xl p-3 text-center">
+                <span class="text-sm font-bold text-indigo-800">
+                  <i class="fa fa-shield-halved mr-1"></i> Pago recurrente protegido por Flow Chile · Cancela cuando quieras
                 </span>
               </div>
             </div>
@@ -191,9 +191,9 @@
               <input type="checkbox" id="id_aceptar_plan" name="aceptar_plan" value="1" required
                      class="mt-1 w-5 h-5 text-indigo-600 border-slate-300 rounded focus:ring-indigo-500 accent-indigo-600" />
               <label for="id_aceptar_plan" class="text-sm text-slate-700 leading-relaxed">
-                Confirmo que deseo activar el Plan <b>{{ plan_actual.get_nombre_mostrar }}</b>
-                ({{ plan_actual.dias_prueba_gratis|default:365 }} días gratuitos) y acepto que la suscripción se renovará
-                automáticamente al finalizar el período. Puedo cancelar cuando quiera desde mi panel.
+                Confirmo que deseo contratar el Plan <b>{{ plan_actual.get_nombre_mostrar }}</b>
+                ({{ plan_actual.get_precio_display }} / mes) y autorizo el pago recurrente mensual mediante Flow Chile.
+                Puedo cancelar cuando quiera desde mi panel.
               </label>
             </div>
           </div>

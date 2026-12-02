@@ -54,34 +54,6 @@
     {% endif %}
 
 
-    {# ---------------- ONBOARDING INCOMPLETO (PERMITIDO OMITIR) ---------------- #}
-    {% if onboarding_incompleto %}
-      <div class="mb-6 rounded-2xl border border-indigo-100 bg-gradient-to-r from-indigo-50 via-white to-sky-50 shadow-sm animate-fade-up">
-        <div class="p-4 md:p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
-          <div class="flex items-start gap-4">
-            <div class="shrink-0 w-11 h-11 rounded-2xl bg-white border border-indigo-100 flex items-center justify-center shadow-sm">
-              <i class="fa-solid fa-list-check text-xl text-indigo-600"></i>
-            </div>
-            <div>
-              <h3 class="text-base md:text-lg font-bold text-slate-800 mb-1 flex items-center gap-2">
-                ⚙️ Configuración inicial pendiente
-              </h3>
-              <p class="text-sm md:text-base text-slate-600 leading-relaxed">
-                Puedes usar el panel, pero para ver tus <b>KPIs reales, Benchmark competitividad y encuestas QR</b>,
-                termina la configuración cuando tengas un minuto más →
-                <span class="text-indigo-600 font-semibold">Paso {{ onboarding_incompleto.paso }} · {{ onboarding_incompleto.mensaje }}</span>.
-              </p>
-            </div>
-          </div>
-          <a href="{{ onboarding_incompleto.url }}" class="btn-primary shrink-0 justify-center">
-            <i class="fa-solid fa-arrow-right"></i>
-            Continuar configuración
-          </a>
-        </div>
-      </div>
-    {% endif %}
-
-
     {# ---------------- ESTADO SUSCRIPCIÓN (PENDIENTE / VENCIDA / SUSPENDIDA) ---------------- #}
     {% if suscripcion_ultima and suscripcion_estado_color != 'emerald' %}
       <div class="mb-8 rounded-2xl overflow-hidden shadow animate-fade-up delay-1">
@@ -858,11 +830,11 @@
     {# ============================================================ #}
     {# SCRIPT INTERACTIVO CLIENTE-SIDE PARA GENERADOR QR CON LOGO  #}
     {# ============================================================ #}
-    <script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js"></script>
     <script>
-    let currentUploadedQRLogo = null;
+    window.currentUploadedQRLogo = window.currentUploadedQRLogo || null;
 
-    function renderQRForSelectedLocal() {
+    window.renderQRForSelectedLocal = function(retryCount) {
+      retryCount = retryCount || 0;
       const sel = document.getElementById('qrLocalSelect');
       const box = document.getElementById('qrCanvasBox');
       const input = document.getElementById('qrUrlDisplay');
@@ -870,17 +842,16 @@
       const colorSel = document.getElementById('qrColorSelect');
       const statusBadge = document.getElementById('qrStatusBadge');
       const toggle = document.getElementById('qrStatusToggle');
-      
+
       if (!sel || !box) return;
       const opt = sel.options[sel.selectedIndex];
       const url = opt ? opt.getAttribute('data-url') : '{{ qr_url }}';
       const color = colorSel ? colorSel.value : '#0B3EA6';
       const estado = opt ? opt.getAttribute('data-estado') : 'ACTIVO';
-      
+
       if (input) input.value = url;
       if (directLink) directLink.href = url;
-      
-      // Sincronizar estado del toggle con el local seleccionado
+
       if (toggle && statusBadge) {
         if (estado === 'ACTIVO') {
           toggle.checked = true;
@@ -892,10 +863,17 @@
           statusBadge.innerHTML = '● QR En Pausa';
         }
       }
-      
+
+      // Si qrcode.min.js aún está descargando, reintentar suavemente sin dejar la caja vacía
+      if (typeof QRCode === 'undefined') {
+        if (retryCount < 25) {
+          setTimeout(function() { window.renderQRForSelectedLocal(retryCount + 1); }, 150);
+        }
+        return;
+      }
+
       box.innerHTML = '';
-      
-      if (url && typeof QRCode !== 'undefined') {
+      if (url) {
         new QRCode(box, {
           text: url,
           width: 220,
@@ -905,15 +883,14 @@
           correctLevel: QRCode.CorrectLevel.H
         });
 
-        // Si hay logo cargado, incrustarlo en el centro del canvas del código QR
-        if (currentUploadedQRLogo) {
-          setTimeout(overlayLogoOnQRCanvas, 80);
+        if (window.currentUploadedQRLogo) {
+          setTimeout(window.overlayLogoOnQRCanvas, 100);
         }
       }
-    }
+    };
 
-    function overlayLogoOnQRCanvas() {
-      if (!currentUploadedQRLogo) return;
+    window.overlayLogoOnQRCanvas = function() {
+      if (!window.currentUploadedQRLogo) return;
       const box = document.getElementById('qrCanvasBox');
       if (!box) return;
       const canvas = box.querySelector('canvas');
@@ -924,7 +901,6 @@
       const logoX = (canvas.width - logoSize) / 2;
       const logoY = (canvas.height - logoSize) / 2;
 
-      // Círculo blanco de fondo con borde para legibilidad del QR
       ctx.fillStyle = '#FFFFFF';
       ctx.beginPath();
       ctx.arc(canvas.width / 2, canvas.height / 2, (logoSize / 2) + 5, 0, Math.PI * 2);
@@ -933,16 +909,21 @@
       ctx.lineWidth = 2;
       ctx.stroke();
 
-      // Recortar en círculo y dibujar logo centrado
       ctx.save();
       ctx.beginPath();
       ctx.arc(canvas.width / 2, canvas.height / 2, logoSize / 2, 0, Math.PI * 2);
       ctx.clip();
-      ctx.drawImage(currentUploadedQRLogo, logoX, logoY, logoSize, logoSize);
+      ctx.drawImage(window.currentUploadedQRLogo, logoX, logoY, logoSize, logoSize);
       ctx.restore();
-    }
 
-    function toggleQRStatus() {
+      // Sincronizar también el <img> que qrcodejs deja visible en algunos navegadores
+      const qrImg = box.querySelector('img');
+      if (qrImg) {
+        try { qrImg.src = canvas.toDataURL('image/png'); } catch(_) {}
+      }
+    };
+
+    window.toggleQRStatus = function() {
       const toggle = document.getElementById('qrStatusToggle');
       const badge = document.getElementById('qrStatusBadge');
       if (toggle && badge) {
@@ -954,60 +935,112 @@
           badge.innerHTML = '● QR En Pausa';
         }
       }
-    }
+    };
 
-    function handleQRLogoUpload(input) {
+    window.handleQRLogoUpload = function(input) {
       if (input.files && input.files[0]) {
         const file = input.files[0];
         const reader = new FileReader();
         reader.onload = function(e) {
-          currentUploadedQRLogo = new Image();
-          currentUploadedQRLogo.onload = function() {
-            renderQRForSelectedLocal();
+          const imgObj = new Image();
+          imgObj.onload = function() {
+            window.currentUploadedQRLogo = imgObj;
+            window.renderQRForSelectedLocal();
           };
-          currentUploadedQRLogo.src = e.target.result;
+          imgObj.src = e.target.result;
           const removeBtn = document.getElementById('qrLogoRemoveBtn');
           if (removeBtn) removeBtn.classList.remove('hidden');
         };
         reader.readAsDataURL(file);
       }
-    }
+    };
 
-    function removeQRLogo() {
-      currentUploadedQRLogo = null;
+    window.removeQRLogo = function() {
+      window.currentUploadedQRLogo = null;
       const input = document.getElementById('qrLogoInput');
       if (input) input.value = '';
       const removeBtn = document.getElementById('qrLogoRemoveBtn');
       if (removeBtn) removeBtn.classList.add('hidden');
-      renderQRForSelectedLocal();
-    }
+      window.renderQRForSelectedLocal();
+    };
 
-    function downloadQRImagePNG() {
-      const box = document.getElementById('qrCanvasBox');
-      if (!box) return;
-      const canvas = box.querySelector('canvas');
-      const img = box.querySelector('img');
-      let dataUrl = '';
-      if (canvas) {
-        dataUrl = canvas.toDataURL('image/png');
-      } else if (img) {
-        dataUrl = img.src;
-      }
-      if (!dataUrl) {
-        alert('Generando código QR...');
+    window.downloadQRImagePNG = function() {
+      const sel = document.getElementById('qrLocalSelect');
+      const colorSel = document.getElementById('qrColorSelect');
+      const localId = sel ? sel.value : '';
+      const color = colorSel ? colorSel.value : '#0B3EA6';
+      const localName = sel
+        ? (sel.options[sel.selectedIndex].getAttribute('data-nombre') || 'Local').replace(/[^a-zA-Z0-9_-]/g, '_')
+        : 'Local';
+
+      // Si NO hay logo personalizado subido en cliente y existe localId, descargar directo desde el servidor (100% infalible en producción)
+      if (!window.currentUploadedQRLogo && localId) {
+        const serverUrl = `/dashboard/descargar-qr/${encodeURIComponent(localId)}/?color=${encodeURIComponent(color)}`;
+        const a = document.createElement('a');
+        a.href = serverUrl;
+        a.download = `ClientBeat-QR-${localName}.png`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
         return;
       }
-      const sel = document.getElementById('qrLocalSelect');
-      const localName = sel ? (sel.options[sel.selectedIndex].getAttribute('data-nombre') || 'Local').replace(/[^a-zA-Z0-9_-]/g, '_') : 'Local';
-      const a = document.createElement('a');
-      a.download = `ClientBeat-QR-${localName}.png`;
-      a.href = dataUrl;
-      a.click();
-    }
 
-    document.addEventListener('DOMContentLoaded', function() {
-      setTimeout(renderQRForSelectedLocal, 300);
-    });
+      // Si hay logo personalizado en cliente, exportar en PNG HD (600x600 con margen blanco) vía Blob
+      const box = document.getElementById('qrCanvasBox');
+      const srcCanvas = box ? box.querySelector('canvas') : null;
+      if (srcCanvas) {
+        try {
+          const outCanvas = document.createElement('canvas');
+          const size = 600;
+          const pad = 40;
+          outCanvas.width = size;
+          outCanvas.height = size;
+          const ctx = outCanvas.getContext('2d');
+          ctx.fillStyle = '#FFFFFF';
+          ctx.fillRect(0, 0, size, size);
+          ctx.imageSmoothingEnabled = false;
+          ctx.drawImage(srcCanvas, pad, pad, size - pad * 2, size - pad * 2);
+
+          if (outCanvas.toBlob) {
+            outCanvas.toBlob(function(blob) {
+              if (!blob) return;
+              const blobUrl = URL.createObjectURL(blob);
+              const a = document.createElement('a');
+              a.href = blobUrl;
+              a.download = `ClientBeat-QR-${localName}.png`;
+              document.body.appendChild(a);
+              a.click();
+              a.remove();
+              setTimeout(function() { URL.revokeObjectURL(blobUrl); }, 2000);
+            }, 'image/png');
+            return;
+          }
+          const dataUrl = outCanvas.toDataURL('image/png');
+          const a = document.createElement('a');
+          a.href = dataUrl;
+          a.download = `ClientBeat-QR-${localName}.png`;
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          return;
+        } catch (err) {
+          console.warn('Error exportando canvas QR con logo, usando descarga directa del servidor:', err);
+        }
+      }
+
+      // Fallback final garantizado al servidor
+      if (localId) {
+        window.location.href = `/dashboard/descargar-qr/${encodeURIComponent(localId)}/?color=${encodeURIComponent(color)}`;
+      }
+    };
+
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', function() {
+        setTimeout(window.renderQRForSelectedLocal, 150);
+      });
+    } else {
+      setTimeout(window.renderQRForSelectedLocal, 150);
+    }
     </script>
     {% endif %}
 

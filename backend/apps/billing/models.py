@@ -273,10 +273,8 @@ class Suscripcion(models.Model):
             limite_gracia = self.fecha_vencimiento + timedelta(days=self.dias_gracia)
             return timezone.now() > limite_gracia
         if self.estado == EstadoSuscripcionChoices.PENDIENTE:
-            # Si el plan es de lanzamiento gratuito con prueba activa, no se bloquea
-            if self.plan.es_lanzamiento_gratis and self.fecha_vencimiento:
-                from django.utils import timezone
-                return timezone.now() > self.fecha_vencimiento
+            # Una suscripción PENDIENTE (sin pago confirmado en Flow ni activación manual de Admin)
+            # SIEMPRE bloquea el acceso a la plataforma.
             return True
         return False
 

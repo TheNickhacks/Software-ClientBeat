@@ -350,6 +350,8 @@ class IniciarSuscripcionFlowView(LoginRequiredMixin, View):
             if not customer_id:
                 logger.error("[Flow Subscription] Error creando cliente: %s", cliente_resp)
                 messages.error(request, f"Error conectando con Flow: {cliente_resp.get('error', 'No se pudo crear cliente')}")
+                if suscripcion.estado == EstadoSuscripcionChoices.PENDIENTE:
+                    return redirect('/accounts/onboarding/?paso=3')
                 return redirect('/accounts/perfil/')
 
         suscripcion.flow_customer_id = customer_id
@@ -384,6 +386,8 @@ class IniciarSuscripcionFlowView(LoginRequiredMixin, View):
             return redirect(registro_resp['url'])
 
         messages.error(request, f"Error iniciando registro de tarjeta en Flow: {registro_resp.get('error', 'Respuesta inválida')}")
+        if suscripcion.estado == EstadoSuscripcionChoices.PENDIENTE:
+            return redirect('/accounts/onboarding/?paso=3')
         return redirect('/accounts/perfil/')
 
 
@@ -454,6 +458,15 @@ class RetornoRegistroTarjetaFlowView(View):
                                 customer_id=suscripcion.flow_customer_id,
                                 plan_id=suscripcion.flow_plan_id,
                             )
+                            if sub_flow.get('error') or (not flow_service.is_mock and not sub_flow.get('subscriptionId')):
+                                logger.error("[Flow Retorno] Error creando suscripción en Flow para %s: %s", suscripcion.id, sub_flow)
+                                suscripcion.save(update_fields=['tarjeta_enrolada', 'tarjeta_tipo', 'tarjeta_ultimos_4'])
+                                if request.user.is_authenticated:
+                                    messages.error(
+                                        request,
+                                        f"No pudimos activar el cobro de tu suscripción en Flow: {sub_flow.get('error', 'Intenta nuevamente.')}"
+                                    )
+                                return redirect('/accounts/onboarding/?paso=3')
                             if sub_flow.get('subscriptionId'):
                                 suscripcion.flow_subscription_id = sub_flow.get('subscriptionId')
                         suscripcion.estado = EstadoSuscripcionChoices.ACTIVA
@@ -461,6 +474,11 @@ class RetornoRegistroTarjetaFlowView(View):
                         suscripcion.proximo_ciclo = timezone.now() + timedelta(days=30)
                         suscripcion.intentos_cobro_fallidos = 0
                         suscripcion.save()
+
+                        # Invalidar caché de onboarding en sesión para liberar acceso inmediato al Dashboard
+                        if request.user.is_authenticated:
+                            from apps.accounts.onboarding_service import onboarding_cache_invalidar
+                            onboarding_cache_invalidar(request.session, request.user)
 
                         # 3. Registrar el Pago de Activación
                         cant_locales = suscripcion.negocio.locales.filter(estado='ACTIVO').count() or 1
@@ -482,7 +500,9 @@ class RetornoRegistroTarjetaFlowView(View):
             return redirect('/dashboard/?flow_activated=1')
 
         if request.user.is_authenticated:
-            messages.error(request, 'El registro de tu tarjeta fue cancelado o rechazado por la pasarela.')
+            messages.error(request, 'El registro de tu tarjeta fue cancelado o rechazado por la pasarela. Completa el pago para activar tu cuenta.')
+        if suscripcion and suscripcion.estado == EstadoSuscripcionChoices.PENDIENTE:
+            return redirect('/accounts/onboarding/?paso=3')
         return redirect('/billing/bloqueado/?flow_error=1')
 
 

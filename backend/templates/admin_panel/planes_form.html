@@ -211,6 +211,48 @@
             <label class="text-xs font-semibold text-slate-600 mb-1.5 block">{{ form.max_preguntas_encuesta_custom.label }}</label>
             {% render_field form.max_preguntas_encuesta_custom class="input-base" type="number" min="0" max="50" %}
           </div>
+
+          <div class="grid md:grid-cols-2 gap-3 pt-2 border-t border-slate-200">
+            <label class="flex items-start gap-3 p-3 rounded-xl border border-slate-200 hover:bg-slate-50 transition cursor-pointer">
+              <span class="mt-1">{% render_field form.tiene_analisis_google class="w-4 h-4 accent-indigo-600" %}</span>
+              <span class="font-semibold text-xs text-slate-800">{{ form.tiene_analisis_google.label }}</span>
+            </label>
+            <label class="flex items-start gap-3 p-3 rounded-xl border border-slate-200 hover:bg-slate-50 transition cursor-pointer">
+              <span class="mt-1">{% render_field form.tiene_benchmark_google class="w-4 h-4 accent-indigo-600" %}</span>
+              <span class="font-semibold text-xs text-slate-800">{{ form.tiene_benchmark_google.label }}</span>
+            </label>
+            <label class="flex items-start gap-3 p-3 rounded-xl border border-slate-200 hover:bg-slate-50 transition cursor-pointer">
+              <span class="mt-1">{% render_field form.tiene_notificaciones class="w-4 h-4 accent-indigo-600" %}</span>
+              <span class="font-semibold text-xs text-slate-800">{{ form.tiene_notificaciones.label }}</span>
+            </label>
+            <label class="flex items-start gap-3 p-3 rounded-xl border border-slate-200 hover:bg-slate-50 transition cursor-pointer">
+              <span class="mt-1">{% render_field form.tiene_qr_clientbeat class="w-4 h-4 accent-indigo-600" %}</span>
+              <span class="font-semibold text-xs text-slate-800">{{ form.tiene_qr_clientbeat.label }}</span>
+            </label>
+            <label class="flex items-start gap-3 p-3 rounded-xl border border-slate-200 hover:bg-slate-50 transition cursor-pointer">
+              <span class="mt-1">{% render_field form.tiene_segmentacion_demografica class="w-4 h-4 accent-indigo-600" %}</span>
+              <span class="font-semibold text-xs text-slate-800">{{ form.tiene_segmentacion_demografica.label }}</span>
+            </label>
+            <label class="flex items-start gap-3 p-3 rounded-xl border border-slate-200 hover:bg-slate-50 transition cursor-pointer">
+              <span class="mt-1">{% render_field form.tiene_encuestas_custom_rubro class="w-4 h-4 accent-indigo-600" %}</span>
+              <span class="font-semibold text-xs text-slate-800">{{ form.tiene_encuestas_custom_rubro.label }}</span>
+            </label>
+            <label class="flex items-start gap-3 p-3 rounded-xl border border-slate-200 hover:bg-slate-50 transition cursor-pointer">
+              <span class="mt-1">{% render_field form.tiene_benchmark_clientbeat class="w-4 h-4 accent-indigo-600" %}</span>
+              <span class="font-semibold text-xs text-slate-800">{{ form.tiene_benchmark_clientbeat.label }}</span>
+            </label>
+            <label class="flex items-start gap-3 p-3 rounded-xl border border-slate-200 hover:bg-slate-50 transition cursor-pointer">
+              <span class="mt-1">{% render_field form.tiene_export_excel class="w-4 h-4 accent-indigo-600" %}</span>
+              <span class="font-semibold text-xs text-slate-800">{{ form.tiene_export_excel.label }}</span>
+            </label>
+          </div>
+
+          <div class="p-3 rounded-xl border border-slate-200 bg-slate-50/40">
+            <label class="text-xs font-semibold text-slate-600 mb-1.5 block">{{ form.max_preguntas_adicionales.label }}</label>
+            {% render_field form.max_preguntas_adicionales class="input-base" type="number" min="0" max="20" %}
+            <p class="text-[11px] text-slate-400 mt-1">Deja en 0 si el plan no incluye preguntas adicionales fuera del set por rubro.</p>
+          </div>
+
           <label class="flex items-start gap-3 p-3 rounded-xl border border-emerald-200 bg-emerald-50/40 hover:bg-emerald-50 transition cursor-pointer">
             <span class="mt-1">{% render_field form.es_lanzamiento_gratis class="w-4 h-4 accent-emerald-600" %}</span>
             <span>
@@ -237,6 +279,13 @@
             <span>
               <span class="font-semibold text-sm text-slate-800 block">{{ form.activo.label }}</span>
               <span class="text-[11px] text-slate-500 block">Activo = aparece disponible en la selección de planes.</span>
+            </span>
+          </label>
+          <label class="flex items-start gap-3 p-3 rounded-xl border border-blue-200 bg-blue-50/40 hover:bg-blue-50 transition cursor-pointer">
+            <span class="mt-1">{% render_field form.disponible_para_venta class="w-4 h-4 accent-blue-600" %}</span>
+            <span>
+              <span class="font-semibold text-sm text-blue-900 block">{{ form.disponible_para_venta.label }}</span>
+              <span class="text-[11px] text-blue-700 block">Desmarca si deseas mostrar el plan como "Próximamente".</span>
             </span>
           </label>
           <label class="flex items-start gap-3 p-3 rounded-xl border border-purple-200 bg-purple-50/40 hover:bg-purple-50 transition cursor-pointer">

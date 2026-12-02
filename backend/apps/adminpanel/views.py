@@ -791,20 +791,36 @@ class AdminPanelPlanUpdateView(AdminSoporteRequiredMixin, UpdateView):
         return ctx
 
     def form_valid(self, form):
+        def _safe_json_val(val):
+            from decimal import Decimal
+            from django.db.models.query import QuerySet
+            if val is None or isinstance(val, (bool, int, float, str)):
+                return val
+            if isinstance(val, Decimal):
+                return float(val)
+            if isinstance(val, list):
+                return [_safe_json_val(x) for x in val]
+            if isinstance(val, QuerySet):
+                return [str(x.pk) for x in val]
+            if hasattr(val, 'all') and callable(val.all):
+                return [str(x.pk) for x in val.all()]
+            return str(val)
+
+        datos_antes = {f: _safe_json_val(form.initial.get(f)) for f in form.cleaned_data if f in form.initial}
         plan = form.save(commit=False)
-        datos_antes = {f: getattr(form.initial.get('instance', plan), f) for f in form.cleaned_data if f in form.initial}
         if plan.es_plan_default:
             Plan.objects.filter(es_plan_default=True).exclude(pk=plan.pk).update(es_plan_default=False)
         plan.save()
         form.save_m2m()
+        self.object = plan
         _auditar(
             self.request, AccionAuditoriaChoices.EDITAR, ModuloAuditoriaChoices.PLANES, plan,
             descripcion=f'Editar plan {plan.nombre}',
             datos_antes=datos_antes,
-            datos_despues={f: form.cleaned_data.get(f) for f in form.cleaned_data},
+            datos_despues={f: _safe_json_val(form.cleaned_data.get(f)) for f in form.cleaned_data},
         )
         messages.success(self.request, f'Plan "{plan.nombre}" actualizado correctamente.')
-        return super().form_valid(form)
+        return redirect(self.get_success_url())
 
 
 @method_decorator(require_POST, name='dispatch')

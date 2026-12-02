@@ -491,28 +491,14 @@ def dashboard(request):
     if is_admin and not admin_preview:
         return redirect('/admin-panel/')
 
-    # ================= OMITIR ONBOARDING =================
-    # Si usuario presionó "Omitir onboarding / entrar al panel", permitelo pasar aunque
-    # onboarding_pendiente=True. Nunca más CALLEJÓN SIN SALIDA si falla algo en Paso 2/3.
-    onboarding_omitido = bool(request.session.get('onboarding_omitido', False))
-    onboarding_pendiente_flag = onboarding_pendiente(request.user, session=request.session) if not onboarding_omitido else False
-    if onboarding_pendiente_flag and not is_admin and not onboarding_omitido:
+    # ================= ONBOARDING OBLIGATORIO (SIN OMITIR) =================
+    request.session.pop('onboarding_omitido', None)
+    onboarding_pendiente_flag = onboarding_pendiente(request.user, session=request.session)
+    if onboarding_pendiente_flag and not is_admin:
         paso, _ = onboarding_siguiente_paso(request.user, session=request.session)
         return redirect(f'/accounts/onboarding/?paso={paso}')
 
-    # Mostrar banner chico (no intrusivo) si onboarding está omitido + pendiente:
-    # invitación a completarlo después, sin obligar.
     onboarding_incompleto = None
-    if not is_admin and onboarding_omitido:
-        # Volver a calcular (cache-safe) para saber si realmente está incompleto o ya lo completó aparte
-        if onboarding_pendiente(request.user, session=None):
-            paso, msg = onboarding_siguiente_paso(request.user, session=None)
-            paso_destino = max(2, paso) if paso < 4 else 2
-            onboarding_incompleto = {
-                'paso': paso_destino,
-                'mensaje': msg,
-                'url': f'/accounts/onboarding/?paso={paso_destino}&retomar=1',
-            }
 
 
 
@@ -2042,6 +2028,55 @@ def exportar_matriz_qr_excel(request):
     filename = f"Matriz_Respuestas_QR_{nombre_limpio}_{timezone.now().strftime('%Y%m%d_%H%M')}.xlsx"
     response["Content-Disposition"] = f'attachment; filename="{filename}"'
     wb.save(response)
+    return response
+
+
+@login_required
+def descargar_qr_png(request, local_id):
+    """
+    Genera y descarga el código QR en formato PNG HD directamente desde el servidor
+    (usando qrcode + Pillow) con Content-Disposition: attachment.
+    Garantiza descarga 100% funcional en producción independiente del navegador o CDN.
+    """
+    import io
+    import re
+    import qrcode
+    from django.http import HttpResponse, Http404
+    from django.shortcuts import get_object_or_404
+    from apps.businesses.models import Local
+
+    local = get_object_or_404(Local.objects.select_related('negocio'), id=local_id)
+    user = request.user
+    es_admin = bool(user.is_superuser or getattr(user, 'is_admin_soporte', False))
+    if not es_admin:
+        permitidos = user.negocios_permitidos_qs().values_list('id', flat=True)
+        if local.negocio_id not in permitidos:
+            raise Http404("Local no encontrado.")
+
+    domain = getattr(settings, 'SITE_DOMAIN', request.build_absolute_uri('/')[:-1]).rstrip('/')
+    qr_url = f"{domain}/e/{local.qr_token}/"
+
+    color_raw = (request.GET.get('color') or '#0B3EA6').strip()
+    fill_color = color_raw if re.match(r'^#[0-9A-Fa-f]{6}$', color_raw) else '#0B3EA6'
+
+    qr = qrcode.QRCode(
+        version=None,
+        error_correction=qrcode.constants.ERROR_CORRECT_H,
+        box_size=14,
+        border=3,
+    )
+    qr.add_data(qr_url)
+    qr.make(fit=True)
+    img = qr.make_image(fill_color=fill_color, back_color='white').convert('RGBA')
+
+    buf = io.BytesIO()
+    img.save(buf, format='PNG')
+    buf.seek(0)
+
+    nombre_limpio = re.sub(r'[^a-zA-Z0-9_-]+', '_', local.nombre or 'Local').strip('_')[:30] or 'Local'
+    response = HttpResponse(buf.getvalue(), content_type='image/png')
+    response['Content-Disposition'] = f'attachment; filename="ClientBeat-QR-{nombre_limpio}.png"'
+    response['Cache-Control'] = 'no-store'
     return response
 
 

@@ -71,20 +71,24 @@ class SubscriptionRequiredMiddleware(MiddlewareMixin):
         # 4. Obtener negocio activo (inyectado previamente por TenantMiddleware)
         negocio = getattr(request, 'negocio', None)
         if not negocio:
-            # Si aún no tiene negocio creado, el flujo de onboarding se encarga
+            # Dueño autenticado sin negocio configurado: obligar a completar Paso 2 del onboarding
+            if getattr(request.user, 'rol', None) == 'DUENO':
+                return redirect(f"{reverse('onboarding')}?paso=2")
             return None
 
         # 5. Obtener suscripción del negocio
         suscripcion = Suscripcion.objects.select_related('plan').filter(negocio=negocio).first()
         request.suscripcion = suscripcion
 
-        # Si no existe suscripción, redirigir al paso 3 de onboarding
-        if not suscripcion:
-            return redirect(f"{reverse('onboarding')}?paso=3&retomar=1")
+        # Si no existe suscripción o sigue PENDIENTE de pago inicial:
+        # no permitir entrar a la web (ni siquiera a /accounts/perfil/); dirigir al Paso 3 para pagar en Flow.
+        # (Si un administrador otorgó una demo manual, la suscripción estará en estado ACTIVA y pasa normalmente.)
+        if not suscripcion or suscripcion.estado == EstadoSuscripcionChoices.PENDIENTE:
+            return redirect(f"{reverse('onboarding')}?paso=3")
 
-        # 6. Evaluar bloqueo estricto (Hard Paywall)
+        # 6. Evaluar bloqueo estricto (Hard Paywall para cuentas ya activadas que vencieron/suspendieron)
         if suscripcion.esta_bloqueada():
-            # Permitir acceso al perfil para ver datos propios, pero bloqueando el resto
+            # Permitir acceso al perfil para ver comprobantes/regularizar, bloqueando el resto
             if path.startswith('/accounts/perfil/'):
                 return None
             return redirect('billing:bloqueado')

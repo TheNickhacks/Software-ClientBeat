@@ -38,29 +38,24 @@ def completar_suscripcion_default(negocio, plan_id=None):
             'Un Administrador de Soporte debe crear y marcar al menos un plan como "Plan por Defecto".'
         )
 
-    dias_gratis = int(getattr(plan, 'dias_prueba_gratis', 365) or 365)
-    es_lanzamiento_gratis = bool(getattr(plan, 'es_plan_default', False)) and dias_gratis >= 30
-
     ahora = timezone.now()
     suscripcion, creada = Suscripcion.objects.get_or_create(
         negocio=negocio,
         defaults={
             'plan': plan,
-            # ================= SUSCRIPCIÓN PENDIENTE POST-ONBOARDING =================
-            # No activamos el plan hasta que Admin Soporte lo confirme.
-            'estado': EstadoSuscripcionChoices.ACTIVA if es_lanzamiento_gratis else EstadoSuscripcionChoices.PENDIENTE,
+            # Toda suscripción nueva de autoservicio nace PENDIENTE hasta confirmación de Flow.
+            # (Si un Administrador otorga una demo manual desde AdminPanel, esa vista la crea como ACTIVA.)
+            'estado': EstadoSuscripcionChoices.PENDIENTE,
             'fecha_inicio': ahora,
-            'fecha_vencimiento': ahora + timedelta(days=dias_gratis),
+            'fecha_vencimiento': ahora + timedelta(days=30),
             'proximo_ciclo': ahora + timedelta(days=30),
             'renovacion_automatica': True,
         }
     )
     if not creada:
         suscripcion.plan = plan
-        # ⚠️ No cambiamos el estado arbitrariamente de una suscripción ya existente
-        # (lo maneja Admin Soporte desde el panel).
-        suscripcion.fecha_vencimiento = max(suscripcion.fecha_vencimiento, ahora + timedelta(days=dias_gratis))
-        suscripcion.save()
+        # No degradar una suscripción ya ACTIVA (ej. demo otorgada por administrador o pago ya confirmado).
+        suscripcion.save(update_fields=['plan'])
     return suscripcion
 
 
@@ -255,22 +250,20 @@ def onboarding_pendiente(usuario, session=None):
     if rol_global != 'DUENO':
         return True
 
-    # 🏁 1 SOLA QUERY con EXISTS + Subquery
-    condicion_listo = (
-        Q(onboarding_paso3_completo=True)
-        | Q(
-            Exists(
-                Suscripcion.objects.filter(
-                    negocio=OuterRef('pk'),
-                    estado__in=(EstadoSuscripcionChoices.ACTIVA, EstadoSuscripcionChoices.PENDIENTE),
-                )
-            )
-        )
-    )
+    # 🏁 1 SOLA QUERY con EXISTS + Subquery:
+    # Onboarding solo está completo si el negocio activo cuenta con suscripción ACTIVA o EN_GRACIA
+    # (pagada vía Flow o demo otorgada expresamente por un Administrador).
     tiene_negocio_listo = (
         Negocio.objects
         .filter(dueño_id=usuario.id, estado='ACTIVO')
-        .filter(condicion_listo)
+        .filter(
+            Exists(
+                Suscripcion.objects.filter(
+                    negocio=OuterRef('pk'),
+                    estado__in=(EstadoSuscripcionChoices.ACTIVA, EstadoSuscripcionChoices.EN_GRACIA),
+                )
+            )
+        )
         .exists()
     )
     pendiente = not tiene_negocio_listo
@@ -278,8 +271,8 @@ def onboarding_pendiente(usuario, session=None):
     if session is not None:
         _cache_guardar(session, usuario, {
             'pendiente': pendiente,
-            'paso': (1 if pendiente else 4),
-            'explicacion': ('Negocio configurado y suscripcion OK' if not pendiente else 'Falta completar onboarding')
+            'paso': (2 if pendiente else 4),
+            'explicacion': ('Negocio configurado y suscripcion OK' if not pendiente else 'Falta completar configuracion y pago')
         })
     return pendiente
 
@@ -287,15 +280,16 @@ def onboarding_pendiente(usuario, session=None):
 def onboarding_siguiente_paso(usuario, session=None):
     """
     Devuelve (paso:int, explicacion:str).
-    Paso 1 = solo email/registro | Paso 2 = datos Negocio + Local | Paso 3 = plan | Paso 4 = TODO LISTO.
-    🏁 Con cache session. 1 sola query (solo fields mínimos).
+    Paso 1 = solo email/registro | Paso 2 = datos Negocio + Local | Paso 3 = plan y pago Flow | Paso 4 = TODO LISTO.
+    🏁 Con cache session.
     """
     from apps.businesses.models import Negocio
+    from apps.billing.models import EstadoSuscripcionChoices, Suscripcion
 
     if session is not None:
         cached = _cache_leer(session, usuario)
         if cached is not None:
-            return (int(cached.get('paso', 1)), cached.get('explicacion', ''))
+            return (int(cached.get('paso', 2)), cached.get('explicacion', ''))
 
     if not usuario.is_authenticated:
         return (1, 'Sin autenticar')
@@ -307,7 +301,6 @@ def onboarding_siguiente_paso(usuario, session=None):
     if rol_global != 'DUENO':
         return (1, 'Rol requiere onboarding')
 
-    # 🏁 1 sola query, solo fields que importan
     n = (
         Negocio.objects
         .filter(dueño_id=usuario.id, estado='ACTIVO')
@@ -318,21 +311,20 @@ def onboarding_siguiente_paso(usuario, session=None):
     paso = 2
     explicacion = 'Solo cuenta creada — completa datos negocio (Paso 2)'
     if n is not None:
-        p1 = bool(getattr(n, 'onboarding_paso1_completo', False))
+        tiene_sus_activa = Suscripcion.objects.filter(
+            negocio_id=n.id,
+            estado__in=(EstadoSuscripcionChoices.ACTIVA, EstadoSuscripcionChoices.EN_GRACIA),
+        ).exists()
         p2 = bool(getattr(n, 'onboarding_paso2_completo', False))
-        p3 = bool(getattr(n, 'onboarding_paso3_completo', False))
-        if p3:
+        if tiene_sus_activa:
             paso = 4
-            explicacion = 'Onboarding completo'
-        elif p2:
+            explicacion = 'Onboarding completo y suscripción activa'
+        elif p2 or n.locales.filter(estado='ACTIVO').exists():
             paso = 3
-            explicacion = 'Falta confirmar plan (Paso 3)'
-        elif p1:
-            paso = 2
-            explicacion = 'Falta datos Negocio + Local (Paso 2)'
+            explicacion = 'Falta confirmar plan y completar pago en Flow (Paso 3)'
         else:
             paso = 2
-            explicacion = 'Negocio creado pero sin flags onboarding (Paso 2)'
+            explicacion = 'Falta datos Negocio + Local (Paso 2)'
 
     pendiente = (paso <= 3)
     if session is not None:

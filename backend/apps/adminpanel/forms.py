@@ -12,6 +12,16 @@ class PlanForm(forms.ModelForm):
     ordenado por secciones lógicas igual que el fieldset de Django Admin.
     Incluye LOS 15 FEATURE FLAGS del modelo Plan (3 legacy + 12 nuevos Fase3).
     """
+    caracteristicas = forms.CharField(
+        required=False,
+        label='Lista de características (una por línea)',
+        help_text='Escribe una línea por cada característica. Se guarda como JSON y se muestra como bullet points en UI cliente.',
+        widget=forms.Textarea(attrs={
+            'rows': 8,
+            'placeholder': '- Dashboard métricas en vivo\n- Análisis Google reseñas\n- Encuestas QR por local\n- ...',
+        }),
+    )
+
     class Meta:
         model = Plan
         fields = [
@@ -38,7 +48,7 @@ class PlanForm(forms.ModelForm):
             'tiene_benchmark_clientbeat',
             'tiene_export_excel',
             # ======= FLAGS DE COMPORTAMIENTO =======
-            'es_lanzamiento_gratis', 'es_plan_default', 'activo', 'orden',
+            'es_lanzamiento_gratis', 'es_plan_default', 'disponible_para_venta', 'activo', 'orden',
         ]
         labels = {
             # ======= DATOS BÁSICOS =======
@@ -77,6 +87,7 @@ class PlanForm(forms.ModelForm):
             # ======= FLAGS DE COMPORTAMIENTO =======
             'es_lanzamiento_gratis': '🎁 Plan Lanzamiento (365 días gratis, no visible públicamente)',
             'es_plan_default': '⭐ Plan Default Onboarding (SOLO 1 activo a la vez)',
+            'disponible_para_venta': '🛒 Disponible para la venta (habilita contratación directa en Landing/Onboarding)',
             'activo': '✅ Plan Activo (visible y utilizable por negocios)',
             'orden': '🔢 Orden visualización (menor = primero)',
         }
@@ -124,28 +135,74 @@ class PlanForm(forms.ModelForm):
             'dias_prueba_gratis': forms.NumberInput(attrs={'min': 0, 'step': 1}),
         }
 
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        # Permitir editar precio o cualquier característica sin errores de "campo requerido"
+        # en campos numéricos que tienen defaults en el modelo.
+        campos_numericos_opcionales = [
+            'precio_clp', 'precio_uf', 'dias_prueba_gratis',
+            'usuarios_permitidos',
+            'locales_permitidos', 'locales_gratis_incluidos', 'costo_local_adicional_clp',
+            'rubros_permitidos', 'rubros_gratis_incluidos', 'costo_rubro_adicional_clp',
+            'max_preguntas_encuesta_custom', 'max_preguntas_adicionales', 'orden',
+        ]
+        for fname in campos_numericos_opcionales:
+            if fname in self.fields:
+                self.fields[fname].required = False
+        # Mostrar lista de características como texto una por línea en el textarea
+        if self.instance and self.instance.pk and isinstance(self.instance.caracteristicas, list):
+            self.initial['caracteristicas'] = '\n'.join(str(x) for x in self.instance.caracteristicas if str(x).strip())
+
     def clean_caracteristicas(self):
-        """Convierte textarea multilínea → JSONField list. Ignora líneas vacías."""
+        """Convierte textarea multilínea (o JSON list) → JSONField list. Ignora líneas vacías."""
+        import json
         data = self.cleaned_data.get('caracteristicas')
         if data is None or data == '':
             return []
         if isinstance(data, list):
             return [str(x).strip() for x in data if str(x).strip()]
         if isinstance(data, str):
+            s = data.strip()
+            if s.startswith('[') and s.endswith(']'):
+                try:
+                    parsed = json.loads(s)
+                    if isinstance(parsed, list):
+                        return [str(x).strip() for x in parsed if str(x).strip()]
+                except Exception:
+                    pass
             lineas = [linea.strip(' \t-*•') for linea in data.splitlines()]
             return [x for x in lineas if x]
         return []
 
     def clean(self):
         cleaned_data = super().clean()
+
+        # Rellenar defaults seguros para campos numéricos opcionales que vengan vacíos
+        defaults_num = {
+            'dias_prueba_gratis': 30,
+            'usuarios_permitidos': 2,
+            'locales_permitidos': 3,
+            'locales_gratis_incluidos': 3,
+            'costo_local_adicional_clp': 0,
+            'rubros_permitidos': 3,
+            'rubros_gratis_incluidos': 3,
+            'costo_rubro_adicional_clp': 0,
+            'max_preguntas_encuesta_custom': 0,
+            'max_preguntas_adicionales': 0,
+            'orden': 0,
+        }
+        for fname, default_val in defaults_num.items():
+            if cleaned_data.get(fname) is None:
+                if self.instance and self.instance.pk and getattr(self.instance, fname, None) is not None:
+                    cleaned_data[fname] = getattr(self.instance, fname)
+                else:
+                    cleaned_data[fname] = default_val
+
         # ========== VALIDACIÓN 1: Encuestas Custom LEGACY ↔ max_preguntas ==========
         max_preg_legacy = cleaned_data.get('max_preguntas_encuesta_custom') or 0
         custom_legacy = cleaned_data.get('tiene_encuestas_custom')
         if custom_legacy and max_preg_legacy <= 0:
-            self.add_error(
-                'max_preguntas_encuesta_custom',
-                'Si habilitas "📝 Encuestas Custom" (legacy), debes indicar máx. preguntas > 0. Ej: Plan Profesional = 5.'
-            )
+            cleaned_data['max_preguntas_encuesta_custom'] = 5
         if not custom_legacy and max_preg_legacy > 0:
             cleaned_data['max_preguntas_encuesta_custom'] = 0
 
@@ -154,11 +211,8 @@ class PlanForm(forms.ModelForm):
         custom_rubro = cleaned_data.get('tiene_encuestas_custom_rubro')
         if custom_rubro is False and max_preg_adicional > 0:
             cleaned_data['max_preguntas_adicionales'] = 0
-        if custom_rubro and max_preg_adicional < 0:
-            self.add_error(
-                'max_preguntas_adicionales',
-                'Preguntas adicionales no puede ser negativo. Si no quieres extras, marca 0.'
-            )
+        if max_preg_adicional < 0:
+            cleaned_data['max_preguntas_adicionales'] = 0
 
         # ========== VALIDACIÓN 3: Plan Default ÚNICO (no hay 2 defaults activos) ==========
         es_default = cleaned_data.get('es_plan_default')

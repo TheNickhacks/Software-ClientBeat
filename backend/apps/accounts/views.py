@@ -61,18 +61,15 @@ class LoginView(auth_views.LoginView):
         # ================= ROLES SEGMENTACIÓN =================
         if user.is_superuser or getattr(user, 'rol', None) == 'ADMIN_SOPORTE':
             return '/admin-panel/'
-        # ================= OMITIR ONBOARDING =================
-        # Si el usuario marcó "Omitir onboarding / entrar al panel", dejalo pasar aunque
-        # onboarding_pendiente=True. Así no se queda en CALLEJÓN SIN SALIDA si falla algo en Paso2.
-        if _sesion_esta_omitido(self.request):
-            return '/dashboard/?welcome=1'
+        # ================= ONBOARDING OBLIGATORIO =================
+        self.request.session.pop(OMITIR_KEY, None)
         if onboarding_pendiente(user, session=self.request.session):
             paso, _ = onboarding_siguiente_paso(user, session=self.request.session)
             # Paso 4 = completo
             if paso < 4:
                 messages.info(
                     self.request,
-                    f'¡Hola {user.first_name or user.email}! Continúa dónde lo dejaste: configura tu negocio para finalizar el onboarding.'
+                    f'¡Hola {user.first_name or user.email}! Completa la configuración de tu negocio y activa tu plan para ingresar.'
                 )
                 return f'/accounts/onboarding/?paso={paso}'
         return super().get_success_url() or '/dashboard/'
@@ -184,23 +181,14 @@ class OnboardingWizardView(View):
         return redirect('/accounts/login/?next=/dashboard/')
 
     def dispatch(self, request, *args, **kwargs):
-        # ======== 1) Botón OMITIR onboarding desde URL (GET ?omitir_onboarding=1) ========
-        if request.GET.get('omitir_onboarding') == '1':
-            return self._omitir_y_ir_dashboard(request)
+        # ======== 1) Limpiar cualquier flag heredado de omisión (el onboarding es obligatorio) ========
+        if OMITIR_KEY in request.session:
+            request.session.pop(OMITIR_KEY, None)
+            request.session.modified = True
         # ======== 2) Roles Admin / Soporte → no onboarding ========
         if request.user.is_authenticated and (request.user.is_superuser or getattr(request.user, 'rol', None) == 'ADMIN_SOPORTE'):
             return redirect('/admin-panel/')
-        # ======== 3) Si usuario había omitido el onboarding pero entra aquí explícitamente
-        #             (ej: clic en "Continuar configuración" desde el Dashboard), limpiar el flag
-        #             para permitirle retomar Paso 2 y Paso 3 (elección de plan) sin bucle. ========
-        if request.user.is_authenticated and _sesion_esta_omitido(request):
-            if request.GET.get('retomar') == '1' or onboarding_pendiente(request.user, session=None):
-                request.session.pop(OMITIR_KEY, None)
-                request.session.modified = True
-                onboarding_cache_invalidar(request.session, request.user)
-            else:
-                return redirect('/dashboard/')
-        # ======== 4) Onboarding completo → dashboard ========
+        # ======== 3) Onboarding completo (con suscripción activa o demo otorgada por admin) → dashboard ========
         if request.user.is_authenticated and not onboarding_pendiente(request.user, session=request.session):
             return redirect('/dashboard/')
         return super().dispatch(request, *args, **kwargs)
@@ -304,15 +292,11 @@ class OnboardingWizardView(View):
         negocio = self.get_saved_negocio(request)
         local = self.get_saved_local(request)
 
-        # ====== Reglas de integridad SUAVES (solo si no hay omitir activo) ======
+        # ====== Reglas estrictas de integridad secuencial (Paso 1 -> Paso 2 -> Paso 3) ======
         if paso >= 2 and user is None:
             return self._redirect_paso(1)
         if paso == 3 and (negocio is None or local is None):
-            # No fuerces volver si hay usuario (podría editar a mano la URL), sino solo si no hay datos
-            if user is not None:
-                pass
-            else:
-                return self._redirect_paso(2 if user is not None else 1)
+            return self._redirect_paso(2)
 
         ctx = self._build_context(request, paso, user, negocio, local)
         return render(request, self.template_dict[paso], ctx)
@@ -320,11 +304,6 @@ class OnboardingWizardView(View):
     def post(self, request, *args, **kwargs):
         paso = self.get_paso(request)
         accion = request.POST.get('accion', f'paso{paso}')
-
-        # ======== Botón "Omitir onboarding" / "Entrar al panel" ========
-        if accion == 'omitir':
-            user = self.get_saved_user(request)
-            return self._omitir_y_ir_dashboard(request, user=user)
 
         if accion == 'reiniciar':
             return self._reiniciar_wizard(request)
@@ -550,19 +529,20 @@ class OnboardingWizardView(View):
         request.session.pop(OMITIR_KEY, None)
 
         sus_estado = getattr(suscripcion, 'estado', None) if suscripcion else None
-        if suscripcion and (sus_estado == 'PENDIENTE' or not getattr(plan_actual, 'es_lanzamiento_gratis', False)):
-            messages.info(
+        # Solo entra directo al dashboard si la suscripción ya fue activada manualmente (ej. Demo otorgada por Admin)
+        if suscripcion and sus_estado == 'ACTIVA':
+            messages.success(
                 request,
-                f'🎉 ¡Tu negocio "{negocio.nombre}" está listo! Para activar tu cuenta, ingresa tu medio de pago en Flow Chile.'
+                f'🎉 ¡Bienvenido/a {user.first_name or user.email}! Tu negocio "{negocio.nombre}" ya cuenta con acceso activo.'
             )
-            return redirect(f"/billing/flow/suscripcion/iniciar/?plan_id={plan_actual.id}&negocio_id={negocio.id}")
+            return redirect('/dashboard/?welcome=1')
 
-        messages.success(
+        # Flujo obligatorio de compra: al finalizar los 3 pasos, siempre redirigir a Flow Chile para pagar/activar
+        messages.info(
             request,
-            f'🎉 ¡Bienvenido/a {user.first_name or user.email}! Tu negocio "{negocio.nombre}" ya está listo. '
-            f'{plan_mostrar} activado por {dias} días gratuitos.'
+            f'🎉 ¡Tu negocio "{negocio.nombre}" está configurado! Completa el pago en Flow Chile para activar tu cuenta.'
         )
-        return redirect('/dashboard/?welcome=1')
+        return redirect(f"/billing/flow/suscripcion/iniciar/?plan_id={plan_actual.id}&negocio_id={negocio.id}")
 
     # ===========================
     # Helpers
