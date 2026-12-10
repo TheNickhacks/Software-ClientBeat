@@ -1128,6 +1128,11 @@ def dashboard(request):
                         'estrellas_entregadas': c * stars,
                         'pct': round(100.0 * c / u20_count, 0) if u20_count > 0 else 0,
                     })
+                from apps.businesses.models import Local as _LocalG
+                _loc_qs_g = _LocalG.objects.filter(negocio=negocio, estado='ACTIVO').only('id', 'nombre', 'google_place_id')
+                _google_local_activo = (
+                    _loc_qs_g.filter(id=filtro_local_id).first() if filtro_local_id else _loc_qs_g.first()
+                )
                 ctx.update({
                     'google_u20_count': u20_count,
                     'google_u20_promedio': u20_promedio,
@@ -1136,6 +1141,8 @@ def dashboard(request):
                     'google_u20_max_estrellas': u20_max_estrellas,
                     'google_u20_pct_estrellas': u20_pct_estrellas,
                     'google_u20_rows': u20_rows,
+                    'google_places_live_mode': not getattr(settings, 'USE_MOCK_GOOGLE_PLACES', True),
+                    'google_local_activo': _google_local_activo,
                 })
 
                 # ==========================================================
@@ -2078,6 +2085,59 @@ def descargar_qr_png(request, local_id):
     response['Content-Disposition'] = f'attachment; filename="ClientBeat-QR-{nombre_limpio}.png"'
     response['Cache-Control'] = 'no-store'
     return response
+
+
+@login_required
+def conectar_google_maps(request):
+    """
+    Recibe el enlace de Google Maps de un local (POST), resuelve su Place ID vía
+    GoogleMapsUrlResolver + Google Places API (New v1) y sincroniza las últimas reseñas.
+    """
+    from django.contrib import messages
+    from django.shortcuts import get_object_or_404
+    from apps.businesses.models import Local
+    from apps.reputation.services import GooglePlacesSyncService
+
+    if request.method != 'POST':
+        return redirect('/dashboard/?tab=google')
+
+    local_id = (request.POST.get('local_id') or '').strip()
+    google_maps_url = (request.POST.get('google_maps_url') or '').strip()
+
+    user = request.user
+    es_admin = bool(user.is_superuser or getattr(user, 'is_admin_soporte', False))
+    if not local_id:
+        messages.error(request, 'Debes seleccionar un local antes de conectar Google Maps.')
+        return redirect('/dashboard/?tab=google')
+
+    local = get_object_or_404(Local.objects.select_related('negocio', 'comuna'), id=local_id)
+    if not es_admin:
+        permitidos = user.negocios_permitidos_qs().values_list('id', flat=True)
+        if local.negocio_id not in permitidos:
+            messages.error(request, 'No tienes permisos para configurar este local.')
+            return redirect('/dashboard/?tab=google')
+
+    # Rate limit suave para proteger cuota de Google Places API (1 sync cada 60s por local en modo live)
+    rl_key = f'google_sync_rl:{local.id}'
+    if not getattr(settings, 'USE_MOCK_GOOGLE_PLACES', True) and cache.get(rl_key):
+        messages.warning(request, 'Ya sincronizamos este local hace menos de 1 minuto. Espera un momento antes de volver a sincronizar.')
+        return redirect(f'/dashboard/?tab=google&local={local.id}')
+
+    service = GooglePlacesSyncService()
+    res = service.sincronizar_desde_url(local, google_maps_url=google_maps_url or None)
+
+    if res.rating_sync_ok:
+        cache.set(rl_key, 1, timeout=60)
+        modo_txt = ' (Modo Simulación: configura GOOGLE_PLACES_API_KEY para datos en vivo)' if getattr(settings, 'USE_MOCK_GOOGLE_PLACES', True) else ''
+        messages.success(
+            request,
+            f'✅ Google Maps conectado para "{local.nombre}" (Place ID: {res.place_id_usado}). '
+            f'Se importaron {res.nuevas_resenas} reseñas nuevas y se actualizaron {res.actualizadas_resenas}.{modo_txt}'
+        )
+    else:
+        messages.error(request, f'No pudimos conectar el enlace de Google Maps: {res.error}')
+
+    return redirect(f'/dashboard/?tab=google&local={local.id}')
 
 
 def legal(request, slug):

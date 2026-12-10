@@ -15,6 +15,7 @@ from apps.reputation.google_client import (
     GooglePlacesClient,
     GooglePlace,
     GooglePlaceReview,
+    GoogleMapsUrlResolver,
 )
 from apps.sentiment.models import DiccionarioSentimiento, PolaridadChoices
 
@@ -98,6 +99,83 @@ class GooglePlacesSyncService:
         self.client = client or get_google_places_client()
 
     # --------- helpers place_id ---------
+    def sincronizar_desde_url(self, local: Local, google_maps_url: Optional[str] = None) -> SyncLocalResult:
+        """
+        Resuelve un link de Google Maps (si se entrega), guarda google_place_id/coordenadas
+        en el Local y sincroniza sus últimas reseñas vía Google Places API.
+        """
+        fallback_q = f"{local.nombre} {local.comuna.nombre if local.comuna else (local.ciudad or '')}".strip()
+        try:
+            if google_maps_url and google_maps_url.strip():
+                pid, info = GoogleMapsUrlResolver.resolver_place_id(
+                    google_maps_url.strip(),
+                    self.client,
+                    fallback_query=fallback_q,
+                )
+                update_fields = ['google_place_id']
+                local.google_place_id = pid
+                if info.get('lat') is not None and info.get('lng') is not None:
+                    local.latitud = Decimal(str(round(info['lat'], 6)))
+                    local.longitud = Decimal(str(round(info['lng'], 6)))
+                    update_fields.extend(['latitud', 'longitud'])
+                local.save(update_fields=update_fields)
+            else:
+                pid = self._resolver_place_id(local)
+                if not pid:
+                    return SyncLocalResult(
+                        local_id=str(local.id),
+                        nombre=local.nombre,
+                        place_id_usado=None,
+                        nuevas_resenas=0,
+                        actualizadas_resenas=0,
+                        skip_duplicadas=0,
+                        rating_sync_ok=False,
+                        error='Este local aún no tiene un link de Google Maps conectado.',
+                    )
+
+            place = self.client.get_place(pid)
+            if not place:
+                return SyncLocalResult(
+                    local_id=str(local.id),
+                    nombre=local.nombre,
+                    place_id_usado=pid,
+                    nuevas_resenas=0,
+                    actualizadas_resenas=0,
+                    skip_duplicadas=0,
+                    rating_sync_ok=False,
+                    error='Google Places no devolvió detalles para este perfil.',
+                )
+
+            # Actualizar coordenadas si Google las retornó
+            if place.latitud is not None and place.longitud is not None:
+                local.latitud = place.latitud
+                local.longitud = place.longitud
+                local.save(update_fields=['latitud', 'longitud'])
+
+            nuevas, actualizadas, skip = self._upsert_resenas(local, place.opiniones)
+            return SyncLocalResult(
+                local_id=str(local.id),
+                nombre=local.nombre,
+                place_id_usado=pid,
+                nuevas_resenas=nuevas,
+                actualizadas_resenas=actualizadas,
+                skip_duplicadas=skip,
+                rating_sync_ok=True,
+                error=None,
+            )
+        except Exception as e:
+            logger.warning('Error sincronizando Google Maps para Local %s: %s', local.id, e)
+            return SyncLocalResult(
+                local_id=str(local.id),
+                nombre=local.nombre,
+                place_id_usado=local.google_place_id,
+                nuevas_resenas=0,
+                actualizadas_resenas=0,
+                skip_duplicadas=0,
+                rating_sync_ok=False,
+                error=str(e),
+            )
+
     def _resolver_place_id(self, local: Local) -> Optional[str]:
         if local.google_place_id:
             return local.google_place_id

@@ -1521,6 +1521,58 @@
         </div>
       </form>
 
+      {# ================= 1B. CONEXIÓN GOOGLE MAPS (LINK → GOOGLE PLACES API) ================= #}
+      <div class="glass-effect rounded-2xl p-4 sm:p-5 border border-blue-100/90 bg-gradient-to-r from-white via-blue-50/40 to-emerald-50/40 shadow-sm">
+        <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div class="flex items-start gap-3">
+            <span class="w-10 h-10 rounded-xl bg-gradient-to-br from-cbblue to-indigo-600 text-white flex items-center justify-center text-lg shadow-md shadow-cbblue/20 shrink-0">
+              <i class="fa-brands fa-google"></i>
+            </span>
+            <div>
+              <div class="flex flex-wrap items-center gap-2">
+                <h3 class="text-sm sm:text-base font-extrabold text-slate-900">Conectar Perfil de Google Maps</h3>
+                {% if google_local_activo and google_local_activo.google_place_id %}
+                  <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-100 text-emerald-800 border border-emerald-200">
+                    <i class="fa fa-check-circle"></i> Conectado · {{ google_local_activo.google_place_id|truncatechars:22 }}
+                  </span>
+                {% else %}
+                  <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-extrabold bg-amber-100 text-amber-800 border border-amber-200">
+                    <i class="fa fa-link-slash"></i> Pendiente de vincular
+                  </span>
+                {% endif %}
+                {% if not google_places_live_mode %}
+                  <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-600 border border-slate-200" title="Agrega GOOGLE_PLACES_API_KEY en el servidor para extracción en vivo">
+                    <i class="fa fa-flask"></i> Modo Simulación
+                  </span>
+                {% endif %}
+              </div>
+              <p class="text-xs text-slate-500 mt-0.5">
+                Pega el enlace de Google Maps de tu local (<code class="text-[11px] bg-white px-1.5 py-0.5 rounded border border-slate-200">maps.app.goo.gl/...</code> o <code class="text-[11px] bg-white px-1.5 py-0.5 rounded border border-slate-200">google.com/maps/place/...</code>) para extraer automáticamente tus últimas reseñas.
+              </p>
+            </div>
+          </div>
+
+          <form method="POST" action="{% url 'pages:conectar_google_maps' %}" class="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 w-full lg:w-auto lg:min-w-[520px]">
+            {% csrf_token %}
+            <select name="local_id" required class="form-input text-xs font-semibold !bg-white rounded-xl py-2.5 px-3 border border-slate-200 sm:w-44 shrink-0">
+              {% for loc in locales_disponibles %}
+                <option value="{{ loc.id }}" {% if google_local_activo and google_local_activo.id == loc.id %}selected{% endif %}>{{ loc.nombre }}</option>
+              {% endfor %}
+            </select>
+            <input
+              type="url"
+              name="google_maps_url"
+              placeholder="https://maps.app.goo.gl/... (o vacío para re-sincronizar)"
+              class="form-input text-xs !bg-white rounded-xl py-2.5 px-3.5 border border-slate-200 flex-1"
+            />
+            <button type="submit" data-loading-text="Conectando con Google…" class="btn-primary !py-2.5 !px-4 text-xs font-bold whitespace-nowrap justify-center shrink-0">
+              <i class="fa fa-rotate"></i>
+              {% if google_local_activo and google_local_activo.google_place_id %}Conectar / Sincronizar{% else %}Conectar y Extraer{% endif %}
+            </button>
+          </form>
+        </div>
+      </div>
+
       {# ================= 2. CONTENEDOR PRINCIPAL: 2 GRANDES COLUMNAS (60% / 40%) ================= #}
       <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
 
