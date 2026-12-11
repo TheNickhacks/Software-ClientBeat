@@ -27,7 +27,6 @@ venv/
 env/
 
 # ===== Docker =====
-.dockerignore
 docker-compose.override.yml
 docker-compose.local.yml
 
@@ -50,6 +49,9 @@ extract_docs_to_file.py
 
 # ===== Planillas y scripts temporales trabajo local =====
 *.xlsx
+!regiones-chile.xlsx
 *.csv
 _leer_*.py
 _leer_*.txt
+scratch/
+backend/scratch/

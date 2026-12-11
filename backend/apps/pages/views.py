@@ -209,28 +209,40 @@ def _parse_date(s):
     return None
 
 
-def _analizar_tematicas(comentarios):
-    """Recibe lista de textos y retorna conteo de menciones por dimensión temática."""
-    result = {k: {'menciones': 0, 'nombre': v['nombre'], 'icono': v['icono'], 'color': v['color']}
-              for k, v in DIMENSIONES_TEMATICAS.items()}
+def _analizar_tematicas(comentarios_o_respuestas, rubro=None):
+    """
+    Analiza menciones por dimensión del rubro a partir de un queryset/lista de RespuestaEncuesta
+    (considerando motivo_evaluacion + comentario + preguntas extra) o de una lista de textos.
+    """
+    from apps.encuestas.services import AnalizadorCategoriasQR, ORDEN_DIMENSIONES
+
+    rubro_cfg = AnalizadorCategoriasQR.construir_config_rubro(rubro)
+    dims_cfg = rubro_cfg['dimensiones']
+    result = {
+        k: {
+            'menciones': 0,
+            'nombre': dims_cfg[k]['nombre_rubro'],
+            'icono': dims_cfg[k]['icono'],
+            'color': dims_cfg[k]['color'],
+        }
+        for k in ORDEN_DIMENSIONES
+    }
     total = 0
-    for texto in comentarios:
-        if not texto:
+    for item in comentarios_o_respuestas:
+        if item is None:
             continue
-        txt = texto.lower()
-        matched_any = False
-        for key, dim in DIMENSIONES_TEMATICAS.items():
-            if any(k in txt for k in dim['keywords']):
+        if isinstance(item, str):
+            dims_txt, _ = AnalizadorCategoriasQR.detectar_dimensiones_en_texto(item, rubro_cfg, 'NEUTRO')
+            matched_keys = list(dims_txt.keys())
+        else:
+            an = AnalizadorCategoriasQR.analizar_respuesta(item, rubro_cfg=rubro_cfg)
+            matched_keys = an.get('dimensiones', [])
+        for key in matched_keys:
+            if key in result:
                 result[key]['menciones'] += 1
                 total += 1
-                matched_any = True
-        if not matched_any:
-            pass
     for key in result:
-        if total > 0:
-            result[key]['pct'] = round(100 * result[key]['menciones'] / total, 1)
-        else:
-            result[key]['pct'] = 0
+        result[key]['pct'] = round(100 * result[key]['menciones'] / total, 1) if total > 0 else 0
     return result, total
 
 
@@ -350,19 +362,24 @@ def _calcular_stats_nps_csat(qs):
     }
 
 
-def _analizar_areas_csat_encuestas(qs):
+def _analizar_areas_csat_encuestas(qs, rubro=None):
     """
-    Extrae desde las encuestas nativas (RespuestaEncuesta) la evaluación por área según CSAT,
-    clasificando en Satisfactorio (Muy Feliz / Feliz), Pasivos (Neutral) e Insatisfechos
-    (Insatisfecho / Muy Insatisfecho), e identifica las áreas mejor y peor evaluadas.
+    Extrae desde las encuestas nativas (RespuestaEncuesta) la evaluación por dimensión del rubro
+    (combinando casilla motivo_evaluacion + comentario + preguntas extra custom), clasificando en
+    Satisfactorio, Pasivos e Insatisfechos e identificando las áreas mejor y peor evaluadas.
     """
-    from apps.encuestas.models import EmocionCSATChoices
+    from apps.encuestas.services import AnalizadorCategoriasQR, ORDEN_DIMENSIONES
+
+    rubro_cfg = AnalizadorCategoriasQR.construir_config_rubro(rubro)
+    dims_cfg = rubro_cfg['dimensiones']
+    orden_csat = ('ATENCION', 'PRODUCTO', 'ESPACIO', 'LIMPIEZA')
 
     areas = {}
-    for key, dim in DIMENSIONES_TEMATICAS.items():
+    for key in orden_csat:
+        dim = dims_cfg.get(key, DIMENSIONES_TEMATICAS[key])
         areas[key] = {
             'key': key,
-            'nombre': dim['nombre'],
+            'nombre': dim.get('nombre_rubro') or dim['nombre'],
             'icono': dim['icono'],
             'color': dim['color'],
             'satisfactorio': 0,
@@ -371,74 +388,21 @@ def _analizar_areas_csat_encuestas(qs):
             'total': 0,
         }
 
+    pol_to_bucket = {
+        'POSITIVO': 'satisfactorio',
+        'NEUTRO': 'pasivos',
+        'NEGATIVO': 'insatisfechos',
+    }
+
     respuestas = list(qs.select_related('plantilla'))
     for r in respuestas:
-        emo = r.csat_emocion
-        nps = r.nps_puntaje
-        if emo in (EmocionCSATChoices.MUY_FELIZ, EmocionCSATChoices.FELIZ):
-            bucket = 'satisfactorio'
-        elif emo == EmocionCSATChoices.NEUTRAL:
-            bucket = 'pasivos'
-        elif emo in (EmocionCSATChoices.INSATISFECHO, EmocionCSATChoices.MUY_INSATISFECHO):
-            bucket = 'insatisfechos'
-        elif nps is not None:
-            if nps >= 9:
-                bucket = 'satisfactorio'
-            elif nps >= 7:
-                bucket = 'pasivos'
-            else:
-                bucket = 'insatisfechos'
-        else:
-            continue
-
-        txt = (r.comentario or '').lower()
-        matched_keys = []
-        for k, dim_info in DIMENSIONES_TEMATICAS.items():
-            if any(kw in txt for kw in dim_info['keywords']):
-                matched_keys.append(k)
-
-        # Revisar también preguntas extra custom en metadata si existen
-        meta = r.metadata if isinstance(r.metadata, dict) else {}
-        resp_custom = meta.get('respuestas_custom') if isinstance(meta.get('respuestas_custom'), dict) else {}
-        for q_label, q_val in resp_custom.items():
-            q_txt = str(q_label).lower()
-            q_bucket = bucket
-            try:
-                star_val = int(q_val)
-                if star_val >= 4:
-                    q_bucket = 'satisfactorio'
-                elif star_val == 3:
-                    q_bucket = 'pasivos'
-                else:
-                    q_bucket = 'insatisfechos'
-            except (ValueError, TypeError):
-                if str(q_val).upper() == 'SI':
-                    q_bucket = 'satisfactorio'
-                elif str(q_val).upper() == 'NO':
-                    q_bucket = 'insatisfechos'
-
-            for k, dim_info in DIMENSIONES_TEMATICAS.items():
-                if any(kw in q_txt for kw in dim_info['keywords']):
-                    areas[k][q_bucket] += 1
-                    areas[k]['total'] += 1
-                    matched_keys.append(k)
-
-        # Si la encuesta no tenía palabras clave específicas en comentario, la pregunta CSAT nativa
-        # evalúa directamente la Atención / Experiencia general (y título CSAT de la plantilla)
-        if not matched_keys:
-            titulo_csat = (r.plantilla.titulo_csat.lower() if r.plantilla and r.plantilla.titulo_csat else '')
-            matched_from_title = [
-                k for k, dim_info in DIMENSIONES_TEMATICAS.items()
-                if any(kw in titulo_csat for kw in dim_info['keywords'])
-            ]
-            target_keys = matched_from_title or ['ATENCION']
-            for tk in target_keys:
-                areas[tk][bucket] += 1
-                areas[tk]['total'] += 1
-        else:
-            for mk in set(matched_keys):
-                areas[mk][bucket] += 1
-                areas[mk]['total'] += 1
+        an = AnalizadorCategoriasQR.analizar_respuesta(r, rubro_cfg=rubro_cfg)
+        dim_pol = an.get('dimensiones_polaridad') or {}
+        for d_key, pol in dim_pol.items():
+            if d_key in areas:
+                b = pol_to_bucket.get(pol, 'pasivos')
+                areas[d_key][b] += 1
+                areas[d_key]['total'] += 1
 
     max_sat = max([a['satisfactorio'] for a in areas.values()] + [1])
     max_pas = max([a['pasivos'] for a in areas.values()] + [1])
@@ -764,7 +728,10 @@ def dashboard(request):
                 })
             ctx['locales_qr_data'] = locales_qr_data
 
-            ultimas_respuestas = list(locales_rango.order_by('-fecha_respuesta')[:30])
+            from apps.encuestas.services import AnalizadorCategoriasQR, MOTIVO_QR_A_DIMENSION, ORDEN_DIMENSIONES
+            rubro_qr_cfg = AnalizadorCategoriasQR.construir_config_rubro(getattr(negocio, 'rubro', None))
+
+            ultimas_respuestas = list(locales_rango.select_related('local').order_by('-fecha_respuesta')[:30])
             for r in ultimas_respuestas:
                 meta = r.metadata if isinstance(r.metadata, dict) else {}
                 cliente_nombre = meta.get('nombre') or meta.get('autor') or meta.get('cliente')
@@ -776,24 +743,95 @@ def dashboard(request):
                 else:
                     r.nombre_cliente = cliente_nombre
                     r.es_cliente_anonimo = False
+                r.analisis_cat = AnalizadorCategoriasQR.analizar_respuesta(r, rubro_cfg=rubro_qr_cfg)
             ctx['ultimas_respuestas'] = ultimas_respuestas
 
-            motivos_counts = {
-                'SERVICIO_CLIENTE': 0,
-                'CALIDAD_PRODUCTOS': 0,
-                'CALIDAD_PRECIO': 0,
-                'AMBIENTE': 0,
-            }
-            for m in locales_rango.values_list('motivo_evaluacion', flat=True):
-                if m in motivos_counts:
-                    motivos_counts[m] += 1
-            total_motivos = sum(motivos_counts.values()) or 1
-            ctx['metricas_motivos'] = [
-                {'key': 'SERVICIO_CLIENTE', 'label': 'Servicio al cliente', 'count': motivos_counts['SERVICIO_CLIENTE'], 'pct': round(100.0 * motivos_counts['SERVICIO_CLIENTE'] / total_motivos, 1), 'icon': 'fa-user-tie', 'color': 'blue'},
-                {'key': 'CALIDAD_PRODUCTOS', 'label': 'Calidad de productos', 'count': motivos_counts['CALIDAD_PRODUCTOS'], 'pct': round(100.0 * motivos_counts['CALIDAD_PRODUCTOS'] / total_motivos, 1), 'icon': 'fa-gem', 'color': 'purple'},
-                {'key': 'CALIDAD_PRECIO', 'label': 'Relación calidad-precio', 'count': motivos_counts['CALIDAD_PRECIO'], 'pct': round(100.0 * motivos_counts['CALIDAD_PRECIO'] / total_motivos, 1), 'icon': 'fa-scale-balanced', 'color': 'emerald'},
-                {'key': 'AMBIENTE', 'label': 'Ambiente', 'count': motivos_counts['AMBIENTE'], 'pct': round(100.0 * motivos_counts['AMBIENTE'] / total_motivos, 1), 'icon': 'fa-couch', 'color': 'amber'},
+            motivos_meta = [
+                ('SERVICIO_CLIENTE', 'Servicio al cliente', 'fa-user-tie', 'blue'),
+                ('CALIDAD_PRODUCTOS', 'Calidad de productos', 'fa-gem', 'purple'),
+                ('CALIDAD_PRECIO', 'Relación calidad-precio', 'fa-scale-balanced', 'emerald'),
+                ('AMBIENTE', 'Ambiente', 'fa-couch', 'amber'),
             ]
+            motivos_stats = {
+                k: {'count': 0, 'pos': 0, 'neu': 0, 'neg': 0}
+                for k, _, _, _ in motivos_meta
+            }
+            dims_qr_stats = {
+                d_key: {
+                    'key': d_key,
+                    'nombre_rubro': rubro_qr_cfg['dimensiones'][d_key]['nombre_rubro'],
+                    'icono': rubro_qr_cfg['dimensiones'][d_key]['icono'],
+                    'color': rubro_qr_cfg['dimensiones'][d_key]['color'],
+                    'total': 0, 'pos': 0, 'neu': 0, 'neg': 0,
+                    'atributos': {},
+                }
+                for d_key in ORDEN_DIMENSIONES
+            }
+
+            for r_item in locales_rango:
+                an_r = AnalizadorCategoriasQR.analizar_respuesta(r_item, rubro_cfg=rubro_qr_cfg)
+                m_key = r_item.motivo_evaluacion
+                pol_glob = an_r.get('polaridad_global', 'NEUTRO')
+                if m_key in motivos_stats:
+                    motivos_stats[m_key]['count'] += 1
+                    if pol_glob == 'POSITIVO':
+                        motivos_stats[m_key]['pos'] += 1
+                    elif pol_glob == 'NEGATIVO':
+                        motivos_stats[m_key]['neg'] += 1
+                    else:
+                        motivos_stats[m_key]['neu'] += 1
+
+                for d_key, d_pol in (an_r.get('dimensiones_polaridad') or {}).items():
+                    if d_key in dims_qr_stats:
+                        dims_qr_stats[d_key]['total'] += 1
+                        if d_pol == 'POSITIVO':
+                            dims_qr_stats[d_key]['pos'] += 1
+                        elif d_pol == 'NEGATIVO':
+                            dims_qr_stats[d_key]['neg'] += 1
+                        else:
+                            dims_qr_stats[d_key]['neu'] += 1
+                for attr_nom in (an_r.get('atributos_detectados') or []):
+                    for d_key in (an_r.get('dimensiones') or []):
+                        if d_key in dims_qr_stats:
+                            dims_qr_stats[d_key]['atributos'][attr_nom] = dims_qr_stats[d_key]['atributos'].get(attr_nom, 0) + 1
+
+            total_motivos = sum(v['count'] for v in motivos_stats.values()) or 1
+            metricas_motivos = []
+            for m_key, m_label, m_icon, m_color in motivos_meta:
+                st = motivos_stats[m_key]
+                cnt = st['count']
+                dim_mapped = MOTIVO_QR_A_DIMENSION.get(m_key, 'PRODUCTO')
+                metricas_motivos.append({
+                    'key': m_key,
+                    'label': m_label,
+                    'dimension_rubro': rubro_qr_cfg['dimensiones'][dim_mapped]['nombre_rubro'],
+                    'count': cnt,
+                    'pct': round(100.0 * cnt / total_motivos, 1) if cnt > 0 else 0.0,
+                    'pos': st['pos'],
+                    'neu': st['neu'],
+                    'neg': st['neg'],
+                    'pct_pos': round(100.0 * st['pos'] / cnt) if cnt > 0 else 0,
+                    'pct_neg': round(100.0 * st['neg'] / cnt) if cnt > 0 else 0,
+                    'icon': m_icon,
+                    'color': m_color,
+                })
+            ctx['metricas_motivos'] = metricas_motivos
+
+            total_dims_qr = sum(v['total'] for v in dims_qr_stats.values()) or 1
+            qr_dims_list = []
+            for d_key in ORDEN_DIMENSIONES:
+                d_st = dims_qr_stats[d_key]
+                tot_d = d_st['total']
+                top_attrs = [a for a, _ in sorted(d_st['atributos'].items(), key=lambda kv: kv[1], reverse=True)[:3]]
+                qr_dims_list.append({
+                    **d_st,
+                    'pct_total': round(100.0 * tot_d / total_dims_qr, 1) if tot_d > 0 else 0.0,
+                    'pct_pos': round(100.0 * d_st['pos'] / tot_d) if tot_d > 0 else 0,
+                    'pct_neg': round(100.0 * d_st['neg'] / tot_d) if tot_d > 0 else 0,
+                    'top_atributos': top_attrs,
+                })
+            ctx['qr_dimensiones_rubro'] = qr_dims_list
+            ctx['qr_rubro_nombre'] = rubro_qr_cfg['rubro_nombre']
 
         # ==========================================================
         # 4. PESTAÑA CSAT Y NPS (Filtros separados Izquierda y Derecha)
@@ -833,7 +871,7 @@ def dashboard(request):
             ctx['csat_der_local'] = str(csat_der_local or '')
             ctx['csat_der_temp'] = csat_der_temp
             ctx['csat_der_temp_label'] = der_temp_label
-            ctx['csat_nps_der'] = _analizar_areas_csat_encuestas(qs_der)
+            ctx['csat_nps_der'] = _analizar_areas_csat_encuestas(qs_der, rubro=getattr(negocio, 'rubro', None))
 
         # ==========================================================
         #  ANÁLISIS LATENCIA + DISTRIBUCIÓN TEMPORAL + TEMÁTICA 4D
@@ -885,15 +923,14 @@ def dashboard(request):
                 except Exception as e:
                     ctx['analisis_latencia_error'] = str(e)
 
-            # ANÁLISIS TEMÁTICA 4D (palabras clave)
-            textos_comentarios = list(
-                locales_rango.exclude(comentario='').exclude(comentario__isnull=True)
-                .values_list('comentario', flat=True)
+            # ANÁLISIS TEMÁTICA 4D SEGÚN RUBRO (motivo_evaluacion + comentarios + preguntas extra)
+            respuestas_tematicas = list(locales_rango)
+            tematicas, total_menciones = _analizar_tematicas(
+                respuestas_tematicas, rubro=getattr(negocio, 'rubro', None)
             )
-            tematicas, total_menciones = _analizar_tematicas(textos_comentarios)
             ctx['tematicas_4d'] = tematicas
             ctx['tematicas_total_menciones'] = total_menciones
-            ctx['comentarios_analizados'] = len(textos_comentarios)
+            ctx['comentarios_analizados'] = len(respuestas_tematicas)
             tematicas_list = list(tematicas.items())
             tematicas_list.sort(key=lambda kv: kv[1]['menciones'], reverse=True)
             ctx['tematicas_ranking'] = tematicas_list
@@ -1273,71 +1310,50 @@ def dashboard(request):
 
                 # ==========================================================
                 #  VALORACIONES POSITIVAS Y NEGATIVAS + DISTRIBUCIÓN POR TEMA Y RUBRO
+                #  (En Análisis Comparativo consolida Google + Encuestas QR)
                 # ==========================================================
-                rubro_obj = getattr(negocio, 'rubro', None)
-                rubro_nombre_actual = rubro_obj.nombre if rubro_obj else 'General'
-                rubro_dims_db = {}
-                if rubro_obj:
-                    for rd in rubro_obj.dimensiones.prefetch_related('atributos').all():
-                        kws_extra = []
-                        attrs_nombres = []
-                        for attr in rd.atributos.all():
-                            attrs_nombres.append(attr.nombre)
-                            kws_extra.append(attr.nombre.lower())
-                            if isinstance(attr.sinonimos, list):
-                                kws_extra.extend([str(s).lower() for s in attr.sinonimos])
-                        rubro_dims_db[rd.tipo] = {
-                            'nombre_rubro': rd.nombre,
-                            'descripcion': rd.descripcion,
-                            'keywords': kws_extra,
-                            'atributos': attrs_nombres[:5],
-                        }
+                from apps.encuestas.services import AnalizadorCategoriasQR
 
-                tematicas_sent = {
-                    'PRODUCTO': {
-                        'key': 'PRODUCTO',
-                        'nombre': 'Calidad de Producto',
-                        'nombre_rubro': rubro_dims_db.get('PRODUCTO', {}).get('nombre_rubro', 'Calidad de Producto / Servicio'),
-                        'atributos_ejemplos': rubro_dims_db.get('PRODUCTO', {}).get('atributos', ['Sabor y frescura', 'Relación calidad-precio', 'Presentación']),
-                        'icono': 'fa-mug-hot',
-                        'color': 'amber',
+                rubro_obj = getattr(negocio, 'rubro', None)
+                rubro_cfg_unificado = AnalizadorCategoriasQR.construir_config_rubro(rubro_obj)
+                rubro_nombre_actual = rubro_cfg_unificado['rubro_nombre']
+                dims_cfg_u = rubro_cfg_unificado['dimensiones']
+
+                tematicas_sent = {}
+                for d_key in ('PRODUCTO', 'LIMPIEZA', 'ATENCION', 'ESPACIO'):
+                    d_meta = dims_cfg_u[d_key]
+                    tematicas_sent[d_key] = {
+                        'key': d_key,
+                        'nombre': d_meta['nombre_rubro'],
+                        'nombre_rubro': d_meta['nombre_rubro'],
+                        'atributos_ejemplos': d_meta['atributos_ejemplos'],
+                        'icono': d_meta['icono'],
+                        'color': d_meta['color'],
                         'pos': 0, 'neg': 0, 'neu': 0, 'total': 0,
-                    },
-                    'LIMPIEZA': {
-                        'key': 'LIMPIEZA',
-                        'nombre': 'Higiene y Limpieza',
-                        'nombre_rubro': rubro_dims_db.get('LIMPIEZA', {}).get('nombre_rubro', 'Limpieza e Higiene'),
-                        'atributos_ejemplos': rubro_dims_db.get('LIMPIEZA', {}).get('atributos', ['Limpieza de mesas y local', 'Higiene de baños', 'Orden general']),
-                        'icono': 'fa-soap',
-                        'color': 'emerald',
-                        'pos': 0, 'neg': 0, 'neu': 0, 'total': 0,
-                    },
-                    'ATENCION': {
-                        'key': 'ATENCION',
-                        'nombre': 'Atención al Cliente',
-                        'nombre_rubro': rubro_dims_db.get('ATENCION', {}).get('nombre_rubro', 'Atención al Cliente'),
-                        'atributos_ejemplos': rubro_dims_db.get('ATENCION', {}).get('atributos', ['Amabilidad del personal', 'Rapidez en atención', 'Resolución de dudas']),
-                        'icono': 'fa-user-tie',
-                        'color': 'cbblue',
-                        'pos': 0, 'neg': 0, 'neu': 0, 'total': 0,
-                    },
-                    'ESPACIO': {
-                        'key': 'ESPACIO',
-                        'nombre': 'Espacio / Ambiente',
-                        'nombre_rubro': rubro_dims_db.get('ESPACIO', {}).get('nombre_rubro', 'Espacio y Ambiente'),
-                        'atributos_ejemplos': rubro_dims_db.get('ESPACIO', {}).get('atributos', ['Comodidad y mobiliario', 'Música e iluminación', 'Climatización']),
-                        'icono': 'fa-couch',
-                        'color': 'purple',
-                        'pos': 0, 'neg': 0, 'neu': 0, 'total': 0,
-                    },
-                }
+                    }
 
                 g_pos_cnt = 0
                 g_neg_cnt = 0
                 g_neu_cnt = 0
-                textos_evaluados = []
 
-                if google_rango.exists():
+                def _acumular_dim_pol(d_key_in, pol_in):
+                    if d_key_in not in tematicas_sent:
+                        return
+                    t_item = tematicas_sent[d_key_in]
+                    t_item['total'] += 1
+                    if pol_in == 'POSITIVO':
+                        t_item['pos'] += 1
+                    elif pol_in == 'NEGATIVO':
+                        t_item['neg'] += 1
+                    else:
+                        t_item['neu'] += 1
+
+                incluir_google = google_rango.exists()
+                # En Análisis Comparativo (y exportación general) consolidamos SIEMPRE Google + QR;
+                # en la pestaña exclusiva de Google usamos QR solo como respaldo cuando aún no hay reseñas Google.
+                incluir_qr = (tab_actual == 'analisis' or es_export_excel) or (not incluir_google)
+
+                if incluir_google:
                     for rg in google_rango:
                         calif = rg.calificacion or 0
                         sent = rg.sentimiento or ''
@@ -1345,25 +1361,32 @@ def dashboard(request):
                         is_n = (calif <= 2) or (sent == 'NEGATIVO')
                         if is_p:
                             g_pos_cnt += 1
+                            pol_rg = 'POSITIVO'
                         elif is_n:
                             g_neg_cnt += 1
+                            pol_rg = 'NEGATIVO'
                         else:
                             g_neu_cnt += 1
+                            pol_rg = 'NEUTRO'
                         if rg.comentario:
-                            textos_evaluados.append((rg.comentario.lower(), is_p, is_n))
-                else:
+                            dims_rg, _ = AnalizadorCategoriasQR.detectar_dimensiones_en_texto(
+                                rg.comentario, rubro_cfg_unificado, pol_rg
+                            )
+                            for dk, dp in dims_rg.items():
+                                _acumular_dim_pol(dk, dp)
+
+                if incluir_qr:
                     for r_ev in locales_rango:
-                        nps_v = r_ev.nps_puntaje if r_ev.nps_puntaje is not None else 8
-                        is_p = (nps_v >= 9) or (r_ev.csat_emocion in ('MUY_FELIZ', 'FELIZ'))
-                        is_n = (nps_v <= 6) or (r_ev.csat_emocion in ('INSATISFECHO', 'MUY_INSATISFECHO'))
-                        if is_p:
+                        an_qr = AnalizadorCategoriasQR.analizar_respuesta(r_ev, rubro_cfg=rubro_cfg_unificado)
+                        pol_glob_qr = an_qr.get('polaridad_global', 'NEUTRO')
+                        if pol_glob_qr == 'POSITIVO':
                             g_pos_cnt += 1
-                        elif is_n:
+                        elif pol_glob_qr == 'NEGATIVO':
                             g_neg_cnt += 1
                         else:
                             g_neu_cnt += 1
-                        if r_ev.comentario:
-                            textos_evaluados.append((r_ev.comentario.lower(), is_p, is_n))
+                        for dk, dp in (an_qr.get('dimensiones_polaridad') or {}).items():
+                            _acumular_dim_pol(dk, dp)
 
                 g_total_val = g_pos_cnt + g_neg_cnt + g_neu_cnt or 1
                 ctx['google_positivas_count'] = g_pos_cnt
@@ -1371,31 +1394,6 @@ def dashboard(request):
                 ctx['google_neutrales_count'] = g_neu_cnt
                 ctx['google_positivas_pct'] = round(100 * g_pos_cnt / g_total_val)
                 ctx['google_negativas_pct'] = round(100 * g_neg_cnt / g_total_val)
-
-                for txt, is_p, is_n in textos_evaluados:
-                    matched_dim = False
-                    for k, dim_info in DIMENSIONES_TEMATICAS.items():
-                        kws = list(dim_info['keywords']) + rubro_dims_db.get(k, {}).get('keywords', [])
-                        if any(kw in txt for kw in kws):
-                            t_item = tematicas_sent[k]
-                            t_item['total'] += 1
-                            matched_dim = True
-                            if is_p:
-                                t_item['pos'] += 1
-                            elif is_n:
-                                t_item['neg'] += 1
-                            else:
-                                t_item['neu'] += 1
-                    if not matched_dim:
-                        for k_def in ('PRODUCTO', 'ATENCION'):
-                            t_item = tematicas_sent[k_def]
-                            t_item['total'] += 1
-                            if is_p:
-                                t_item['pos'] += 1
-                            elif is_n:
-                                t_item['neg'] += 1
-                            else:
-                                t_item['neu'] += 1
 
                 total_menciones_temas = sum(item['total'] for item in tematicas_sent.values()) or 1
                 for k, item in tematicas_sent.items():
@@ -1962,11 +1960,14 @@ def exportar_matriz_qr_excel(request):
         bottom=Side(style='thin', color='E2E8F0'),
     )
 
-    ws.merge_cells("A1:K1")
-    ws["A1"] = f"ClientBeat · Matriz de Respuestas QR — {negocio.nombre}"
+    from apps.encuestas.services import AnalizadorCategoriasQR
+    rubro_excel_cfg = AnalizadorCategoriasQR.construir_config_rubro(getattr(negocio, 'rubro', None))
+
+    ws.merge_cells("A1:O1")
+    ws["A1"] = f"ClientBeat · Matriz de Respuestas QR — {negocio.nombre} ({rubro_excel_cfg['rubro_nombre']})"
     ws["A1"].font = font_title
 
-    ws.merge_cells("A2:K2")
+    ws.merge_cells("A2:O2")
     ws["A2"] = f"Generado el {timezone.now().strftime('%d/%m/%Y %H:%M')} | Total respuestas: {respuestas_qs.count()}"
     ws["A2"].font = font_subtitle
 
@@ -1978,8 +1979,12 @@ def exportar_matriz_qr_excel(request):
         "Clasificación NPS",
         "CSAT (0-10)",
         "Emoción CSAT",
-        "Motivo Principal",
+        "Motivo Principal (QR)",
+        "Dimensiones del Rubro",
+        "Atributos Detectados",
+        "Sentimiento Comentario",
         "Comentario Cliente",
+        "Preguntas Adicionales",
         "Tipo Respuesta",
         "Email Contacto",
     ]
@@ -1990,6 +1995,7 @@ def exportar_matriz_qr_excel(request):
         cell.fill = fill_header
         cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
 
+    sent_labels = {'POSITIVO': 'Positivo', 'NEUTRO': 'Neutro', 'NEGATIVO': 'Negativo'}
     row_idx = 5
     for r in respuestas_qs:
         comuna_nom = r.local.comuna.nombre if (r.local and r.local.comuna) else (r.local.ciudad if r.local else "")
@@ -1998,6 +2004,13 @@ def exportar_matriz_qr_excel(request):
         clasif_nps = r.nps_categoria() if hasattr(r, 'nps_categoria') else ""
         emocion_csat = r.get_csat_emocion_display() if r.csat_emocion else ""
         motivo = r.get_motivo_evaluacion_display() if r.motivo_evaluacion else ""
+        an_cat = AnalizadorCategoriasQR.analizar_respuesta(r, rubro_cfg=rubro_excel_cfg)
+        dims_str = ", ".join(an_cat.get('dimensiones_labels') or [])
+        attrs_str = ", ".join(an_cat.get('atributos_detectados') or [])
+        sent_txt = sent_labels.get(an_cat.get('sentimiento_texto'), "—") if r.comentario else "—"
+        meta_r = r.metadata if isinstance(r.metadata, dict) else {}
+        custom_dict = meta_r.get('respuestas_custom') if isinstance(meta_r.get('respuestas_custom'), dict) else {}
+        custom_str = " | ".join(f"{qk}: {qv}" for qk, qv in custom_dict.items() if qv not in (None, ""))
         tipo_resp = "Anónimo" if r.es_anonima else "Identificado"
         email = r.email_opcional if not r.es_anonima else ""
 
@@ -2010,7 +2023,11 @@ def exportar_matriz_qr_excel(request):
             csat_num,
             emocion_csat,
             motivo,
+            dims_str,
+            attrs_str,
+            sent_txt,
             r.comentario or "",
+            custom_str,
             tipo_resp,
             email or "",
         ]
@@ -2019,7 +2036,7 @@ def exportar_matriz_qr_excel(request):
             c = ws.cell(row=row_idx, column=col_idx, value=valor)
             c.border = borde_thin
             c.alignment = Alignment(vertical="center")
-            if col_idx in (1, 4, 6, 10):
+            if col_idx in (1, 4, 6, 11, 14):
                 c.alignment = Alignment(horizontal="center", vertical="center")
         row_idx += 1
 

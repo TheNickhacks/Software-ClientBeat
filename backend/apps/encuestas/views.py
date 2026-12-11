@@ -60,7 +60,7 @@ class EncuestaPublicaQRView(View):
         return super().dispatch(*args, **kwargs)
 
     def post(self, request, qr_token, *args, **kwargs):
-        local = get_object_or_404(Local.objects.select_related('negocio'), qr_token=qr_token, estado='ACTIVO')
+        local = get_object_or_404(Local.objects.select_related('negocio', 'negocio__rubro'), qr_token=qr_token, estado='ACTIVO')
 
         # Protección anti-bot (honeypot): si un bot rellena el campo oculto, descartar silenciosamente
         if request.POST.get('website_hp'):

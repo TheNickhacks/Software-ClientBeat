@@ -32,6 +32,11 @@ class Command(BaseCommand):
             help='Elimina usuarios demo existentes antes de crear nuevos.',
         )
         parser.add_argument(
+            '--force-production',
+            action='store_true',
+            help='Permite ejecutar con DEBUG=False (NO recomendado: crea usuarios demo y resetea contraseñas).',
+        )
+        parser.add_argument(
             '--pw',
             type=str,
             default=None,
@@ -39,6 +44,13 @@ class Command(BaseCommand):
         )
 
     def handle(self, *args, **options):
+        db_host = str(settings.DATABASES.get('default', {}).get('HOST', '') or '').lower()
+        es_base_produccion = (not settings.DEBUG) or ('neon.tech' in db_host)
+        if es_base_produccion and not options.get('force_production'):
+            self.stdout.write(self.style.WARNING(
+                'seed_demo omitido: entorno de producción o base Neon detectada. Usa --force-production solo si sabes lo que haces.'
+            ))
+            return
         from apps.businesses.models import Negocio, Local, MiembroEquipo
         from apps.billing.models import (
             Plan,

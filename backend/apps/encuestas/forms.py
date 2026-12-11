@@ -180,6 +180,11 @@ class RespuestaEncuestaPublicaForm(forms.ModelForm):
             resp.metadata = {}
         resp.metadata['respuestas_custom'] = respuestas_custom
 
+        from apps.encuestas.services import AnalizadorCategoriasQR
+        resp.metadata['analisis_categorias'] = AnalizadorCategoriasQR.analizar_respuesta(
+            resp, usar_cache_metadata=False
+        )
+
         if commit:
             resp.save()
         return resp
