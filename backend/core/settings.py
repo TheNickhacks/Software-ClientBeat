@@ -184,6 +184,10 @@ CELERY_BEAT_SCHEDULE = {
         'task': 'billing.procesar_ciclos_vencidos_diario',
         'schedule': crontab(hour=8, minute=30),
     },
+    'enviar-avisos-previos-cobro-flow-diario': {
+        'task': 'billing.enviar_avisos_previos_diario',
+        'schedule': crontab(hour=9, minute=0),
+    },
 }
 
 REST_FRAMEWORK = {
@@ -237,7 +241,19 @@ else:
 
 FLOW_WEBHOOK_SECRET = env('FLOW_WEBHOOK_SECRET', default='')
 FLOW_DIAS_GRACIA_IMPAGO = env.int('FLOW_DIAS_GRACIA_IMPAGO', default=3)
-SITE_DOMAIN = env('SITE_DOMAIN', default='http://localhost:8000')
+
+# URL base centralizada: producción usa https://clientbeat.cl por defecto;
+# localhost solo se utiliza como fallback en desarrollo (DEBUG=True).
+_default_site_url = 'http://localhost:8000' if DEBUG else 'https://clientbeat.cl'
+SITE_URL = (
+    env('SITE_URL', default='')
+    or env('BASE_URL', default='')
+    or env('SITE_DOMAIN', default='')
+    or _default_site_url
+).strip().rstrip('/')
+if not DEBUG and ('localhost' in SITE_URL or '127.0.0.1' in SITE_URL):
+    SITE_URL = 'https://clientbeat.cl'
+SITE_DOMAIN = SITE_URL  # Alias retrocompatible
 
 CSRF_TRUSTED_ORIGINS = env.list(
     'CSRF_TRUSTED_ORIGINS',
@@ -258,8 +274,8 @@ for _origin in [
 ]:
     if _origin not in CSRF_TRUSTED_ORIGINS:
         CSRF_TRUSTED_ORIGINS.append(_origin)
-if SITE_DOMAIN and SITE_DOMAIN.rstrip('/') not in CSRF_TRUSTED_ORIGINS:
-    CSRF_TRUSTED_ORIGINS.append(SITE_DOMAIN.rstrip('/'))
+if SITE_URL and SITE_URL not in CSRF_TRUSTED_ORIGINS:
+    CSRF_TRUSTED_ORIGINS.append(SITE_URL)
 
 CSRF_FAILURE_VIEW = 'apps.accounts.views.csrf_failure_view'
 CSRF_COOKIE_SAMESITE = 'Lax'
@@ -309,6 +325,7 @@ LOGGING = {
 }
 
 SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
+USE_X_FORWARDED_HOST = True
 if not DEBUG:
     SECURE_SSL_REDIRECT = env.bool('DJANGO_SECURE_SSL_REDIRECT', default=True)
     SESSION_COOKIE_SECURE = env.bool('DJANGO_SECURE_SSL_REDIRECT', default=True)

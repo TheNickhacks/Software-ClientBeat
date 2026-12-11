@@ -1,0 +1,73 @@
+{% extends 'base.html' %}
+{% block title %}¡Tu plan está validado! — ClientBeat{% endblock %}
+{% block content %}
+<section class="relative min-h-[82vh] flex items-center justify-center pt-28 pb-16 px-4 bg-gradient-to-br from-slate-50 via-blue-50/40 to-emerald-50/50">
+  <div class="max-w-2xl w-full">
+    <div class="glass-effect rounded-3xl p-8 md:p-10 border border-emerald-100 shadow-xl text-center">
+
+      <div class="w-20 h-20 mx-auto mb-6 rounded-3xl bg-gradient-to-br from-emerald-500 to-cbgreen text-white flex items-center justify-center text-4xl shadow-lg shadow-emerald-500/30">
+        <i class="fa-solid fa-circle-check"></i>
+      </div>
+
+      <span class="inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full text-xs font-extrabold uppercase tracking-wider bg-emerald-100 text-emerald-800 border border-emerald-200 mb-4">
+        <i class="fa fa-shield-check"></i> Pago y Enrolamiento Confirmados · Flow Chile
+      </span>
+
+      <h1 class="text-3xl md:text-4xl font-black text-slate-900 mb-3 tracking-tight">
+        ¡Tu plan está validado!
+      </h1>
+
+      <p class="text-base md:text-lg text-slate-600 mb-8 max-w-xl mx-auto leading-relaxed">
+        Tu pago fue exitoso, ya puedes comenzar a utilizar la plataforma sin restricciones.
+        También enviamos un correo de confirmación con el detalle de tu suscripción.
+      </p>
+
+      {% if suscripcion %}
+      <div class="bg-slate-50/90 border border-slate-200/80 rounded-2xl p-6 text-left mb-8">
+        <div class="text-xs font-extrabold uppercase tracking-wider text-cbblue mb-4 flex items-center gap-2">
+          <i class="fa fa-receipt"></i> Resumen de tu Suscripción Activa
+        </div>
+        <div class="grid sm:grid-cols-2 gap-4 text-sm">
+          <div>
+            <span class="text-xs text-slate-500 block">Negocio</span>
+            <strong class="text-slate-900">{{ suscripcion.negocio.nombre }}</strong>
+          </div>
+          <div>
+            <span class="text-xs text-slate-500 block">Plan Contratado</span>
+            <strong class="text-slate-900">{{ suscripcion.plan.get_nombre_mostrar }}</strong>
+          </div>
+          <div>
+            <span class="text-xs text-slate-500 block">Monto Mensual</span>
+            <strong class="text-emerald-700">${{ monto_fmt }} CLP</strong>
+          </div>
+          <div>
+            <span class="text-xs text-slate-500 block">Medio de Pago Enrolado</span>
+            <strong class="text-slate-900">{{ tarjeta_info }}</strong>
+          </div>
+          <div>
+            <span class="text-xs text-slate-500 block">Estado</span>
+            <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold bg-emerald-100 text-emerald-800">
+              ● Activa
+            </span>
+          </div>
+          <div>
+            <span class="text-xs text-slate-500 block">Próximo Cobro Automático</span>
+            <strong class="text-slate-900">{{ fecha_proximo_cobro }}</strong>
+          </div>
+        </div>
+      </div>
+      {% endif %}
+
+      <div class="flex flex-col sm:flex-row items-center justify-center gap-3">
+        <a href="/dashboard/" class="btn-primary !py-3.5 !px-8 text-base font-extrabold w-full sm:w-auto justify-center shadow-lg">
+          <i class="fa-solid fa-gauge-high"></i> Comenzar a usar ClientBeat &rarr;
+        </a>
+        <a href="/accounts/perfil/" class="btn-secondary !py-3.5 !px-6 text-sm font-bold w-full sm:w-auto justify-center">
+          <i class="fa-solid fa-credit-card"></i> Gestionar mi Plan
+        </a>
+      </div>
+
+    </div>
+  </div>
+</section>
+{% endblock %}

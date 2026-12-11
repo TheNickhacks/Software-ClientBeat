@@ -10,6 +10,7 @@ urlpatterns = [
     # Flujo de Suscripciones Nativas Flow (Enrolamiento de Tarjeta Oneclick)
     path('flow/suscripcion/iniciar/', views.IniciarSuscripcionFlowView.as_view(), name='flow_suscripcion_iniciar'),
     path('flow/tarjeta-retorno/', views.RetornoRegistroTarjetaFlowView.as_view(), name='flow_tarjeta_retorno'),
+    path('flow/plan-validado/', views.PlanValidadoView.as_view(), name='flow_plan_validado'),
 
     # Flujo Legacy / Directo
     path('flow/iniciar/', views.IniciarPagoFlowView.as_view(), name='flow_iniciar'),

@@ -1062,8 +1062,9 @@ class PerfilUsuarioView(LoginRequiredMixin, View):
                 try:
                     from django.core.mail import send_mail
                     from django.template.loader import render_to_string
+                    from core.url_utils import get_site_url
 
-                    domain = getattr(settings, 'SITE_DOMAIN', 'http://localhost:8000').rstrip('/')
+                    domain = get_site_url(request=request)
                     negocio_nombre = negocio.nombre if negocio else 'Sin negocio asociado'
                     html_soporte = render_to_string('emails/facturacion_flow.html', {
                         'asunto': f'📩 Ticket Soporte: {asunto}',
@@ -1260,7 +1261,8 @@ def enviar_email_seguridad_password(user, tipo: str = 'actualizada', clave_tempo
         if not user or not user.email:
             return
 
-        domain = getattr(settings, 'SITE_DOMAIN', 'http://localhost:8000').rstrip('/')
+        from core.url_utils import get_site_url
+        domain = get_site_url()
         usuario_nombre = user.get_full_name() or user.first_name or user.email
         fecha_hora = timezone.localtime(timezone.now()).strftime('%d/%m/%Y %H:%M hrs')
 

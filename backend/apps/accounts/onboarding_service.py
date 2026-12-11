@@ -95,7 +95,7 @@ def finalizar_onboarding(request, usuario, negocio, local, plan_id=None):
 
     try:
         from apps.notifications.services import NotificationService
-        domain = getattr(settings, 'SITE_DOMAIN', 'http://localhost:8000').rstrip('/')
+        from core.url_utils import build_site_url
         NotificationService.enviar_notificacion(
             usuario=usuario,
             negocio=negocio,
@@ -104,7 +104,7 @@ def finalizar_onboarding(request, usuario, negocio, local, plan_id=None):
                 'usuario': usuario.first_name or usuario.email,
                 'negocio': negocio.nombre,
                 'plan': suscripcion.plan.get_nombre_mostrar() if suscripcion and suscripcion.plan else 'ClientBeat',
-                'dashboard_url': f'{domain}/dashboard/',
+                'dashboard_url': build_site_url('pages:dashboard'),
             },
             canal='AMBOS',
             fallback_titulo=f'🎉 ¡Bienvenido a ClientBeat, {negocio.nombre}!',

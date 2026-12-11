@@ -222,8 +222,8 @@ class FlowService:
         y registra automáticamente la urlCallback del Webhook (/billing/flow/webhook/).
         Si el plan ya existe, lo retorna (actualizando monto y urlCallback si cambiaron).
         """
-        domain = getattr(settings, 'SITE_DOMAIN', 'https://www.clientbeat.cl').rstrip('/')
-        callback_url = url_callback or f"{domain}/billing/flow/webhook/"
+        from core.url_utils import build_site_url
+        callback_url = url_callback or build_site_url('billing:flow_webhook')
 
         if self.is_mock:
             return {

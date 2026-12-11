@@ -48,9 +48,9 @@ class NotificationService:
                 mensaje_plano = fallback_mensaje
         else:
             from django.template.loader import render_to_string
+            from core.url_utils import build_site_url
             asunto_final = fallback_titulo
             mensaje_plano = fallback_mensaje
-            domain = getattr(settings, 'SITE_DOMAIN', 'http://localhost:8000').rstrip('/')
             cuerpo_final = render_to_string('emails/facturacion_flow.html', {
                 'asunto': asunto_final,
                 'badge_texto': 'Notificación ClientBeat',
@@ -64,7 +64,7 @@ class NotificationService:
                 'box_titulo': 'Resumen de Alerta',
                 'detalles': [('Negocio', getattr(negocio, 'nombre', 'ClientBeat'))],
                 'nota_secundaria': 'Ingresa a tu panel para gestionar esta notificación.',
-                'cta_url': f'{domain}/dashboard/',
+                'cta_url': build_site_url('pages:dashboard'),
                 'cta_texto': 'Ir al Dashboard',
             })
 
@@ -117,7 +117,7 @@ class NotificationService:
         if not (es_detractor or es_insatisfecho):
             return None
 
-        domain = getattr(settings, 'SITE_DOMAIN', 'http://localhost:8000').rstrip('/')
+        from core.url_utils import build_site_url
         contexto = {
             'usuario': (dueño.first_name or dueño.email) if dueño else 'Equipo',
             'negocio': negocio.nombre if negocio else 'Tu negocio',
@@ -128,7 +128,7 @@ class NotificationService:
             'csat': respuesta.get_csat_emocion_display() if csat else 'N/A',
             'comentario': respuesta.comentario or 'Sin comentario adicional',
             'tiempo': 'unos instantes',
-            'responder_url': f'{domain}/dashboard/',
+            'responder_url': build_site_url('pages:dashboard'),
         }
 
         titulo = f"⚠️ Alerta de Calificación Baja en {respuesta.local.nombre}"
@@ -158,7 +158,7 @@ class NotificationService:
         if resena.calificacion > 2:
             return None
 
-        domain = getattr(settings, 'SITE_DOMAIN', 'http://localhost:8000').rstrip('/')
+        from core.url_utils import build_site_url
         contexto = {
             'usuario': (dueño.first_name or dueño.email) if dueño else 'Equipo',
             'negocio': negocio.nombre if negocio else 'Tu negocio',
@@ -167,7 +167,7 @@ class NotificationService:
             'estrellas': resena.calificacion,
             'autor': resena.autor_nombre,
             'comentario': resena.comentario or 'Sin texto',
-            'responder_g_url': f'{domain}/dashboard/resenas/',
+            'responder_g_url': build_site_url('pages:dashboard', query={'tab': 'google'}),
         }
 
         titulo = f"🚨 Reseña de {resena.calificacion}★ recibida en Google Maps ({resena.local.nombre})"

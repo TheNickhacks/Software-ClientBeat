@@ -26,64 +26,107 @@ from apps.billing.flow_service import FlowService
 logger = logging.getLogger('clientbeat')
 
 
-def enviar_email_evento_facturacion(suscripcion, tipo_evento: str, monto: int = 0):
+def enviar_email_evento_facturacion(suscripcion, tipo_evento: str, monto: int = 0) -> bool:
     """
     Envía notificaciones transaccionales por correo electrónico con diseño corporativo para eventos de Flow:
       - 'activacion': Comprobante de activación inicial y tarjeta enrolada.
       - 'renovacion': Comprobante de pago mensual recurrente (Mes 2+).
+      - 'aviso_previo': Recordatorio enviado 2 días antes del cobro automático mensual.
       - 'gracia': Alerta de cobro rechazado con 3 días de gracia (Dunning).
       - 'ultima_advertencia': Último aviso de vencimiento de gracia (1 día restante).
       - 'suspension': Notificación de suspensión de cuenta por impago.
     """
     from django.core.mail import send_mail
     from django.template.loader import render_to_string
+    from core.url_utils import build_site_url
 
     try:
         negocio = suscripcion.negocio
-        dueno = negocio.dueño
+        dueno = negocio.dueño if negocio else None
         if not dueno or not dueno.email:
-            return
+            logger.warning("[Facturacion Email] Suscripción %s sin titular/email definido; omitiendo envío (%s).", suscripcion.id, tipo_evento)
+            return False
 
-        domain = getattr(settings, 'SITE_DOMAIN', 'http://localhost:8000').rstrip('/')
-        url_perfil = f"{domain}/accounts/perfil/"
-        url_bloqueado = f"{domain}/billing/bloqueado/"
+        url_perfil = build_site_url('perfil')
+        url_dashboard = build_site_url('pages:dashboard')
+        url_bloqueado = build_site_url('billing:bloqueado')
         plan_nombre = suscripcion.plan.get_nombre_mostrar() if suscripcion.plan else 'ClientBeat'
+        if not monto and suscripcion.plan and negocio:
+            cant_loc = negocio.locales.filter(estado='ACTIVO').count() or 1
+            monto = suscripcion.plan.calcular_monto_mensual(cant_loc)
         monto_fmt = f"${int(monto):,}".replace(',', '.')
         usuario_nombre = dueno.first_name or dueno.email
         tarjeta_info = f"{suscripcion.tarjeta_tipo or 'Tarjeta'} •••• {suscripcion.tarjeta_ultimos_4 or '****'}"
-        fecha_venc_str = suscripcion.fecha_vencimiento.strftime('%d/%m/%Y') if suscripcion.fecha_vencimiento else '-'
+        fecha_cobro_dt = suscripcion.proximo_ciclo or suscripcion.fecha_vencimiento
+        fecha_venc_str = timezone.localtime(fecha_cobro_dt).strftime('%d/%m/%Y') if fecha_cobro_dt else '-'
 
         if tipo_evento == 'activacion':
-            asunto = f"✅ Suscripción Activada — {negocio.nombre} en ClientBeat"
+            asunto = f"✅ ¡Tu plan está validado! — {negocio.nombre} en ClientBeat"
             cuerpo = (
                 f"Hola {usuario_nombre},\n\n"
-                f"Tu suscripción al {plan_nombre} para '{negocio.nombre}' ha sido activada con éxito a través de Flow Chile.\n"
-                f"• Medio de pago enrolado: {tarjeta_info}\n"
+                f"Tu pago fue exitoso, ya puedes comenzar a utilizar la plataforma ClientBeat.\n"
+                f"• Negocio: {negocio.nombre}\n"
+                f"• Plan contratado: {plan_nombre}\n"
                 f"• Monto mensual: {monto_fmt} CLP\n"
+                f"• Medio de pago enrolado: {tarjeta_info}\n"
                 f"• Próximo cobro automático: {fecha_venc_str}\n\n"
-                f"Administra tu plan en: {url_perfil}"
+                f"Ingresa a tu plataforma aquí: {url_dashboard}"
             )
             ctx_html = {
                 'asunto': asunto,
-                'badge_texto': 'Suscripción Activa · Flow Chile',
-                'titulo_header': '¡Tu plan ya está activo!',
+                'badge_texto': 'Plan Validado · Flow Chile',
+                'titulo_header': '¡Tu pago fue exitoso!',
                 'subtitulo_header': f'{negocio.nombre} · {plan_nombre}',
                 'usuario_nombre': usuario_nombre,
-                'mensaje_principal': f"Hemos confirmado la activación de tu suscripción al {plan_nombre} para '{negocio.nombre}' y el enrolamiento seguro de tu medio de pago en Flow Chile.",
+                'mensaje_principal': f"Tu pago fue exitoso, ya puedes comenzar a utilizar la plataforma ClientBeat con tu {plan_nombre} activo para '{negocio.nombre}'.",
                 'box_bg': '#ecfbf4',
                 'box_border': '#00B879',
                 'box_title_color': '#008E5C',
-                'box_titulo': 'Resumen de Suscripción',
+                'box_titulo': 'Resumen de Suscripción Validada',
                 'detalles': [
                     ('Negocio', negocio.nombre),
-                    ('Plan Activo', plan_nombre),
-                    ('Medio de Pago Enrolado', tarjeta_info),
+                    ('Plan Contratado', plan_nombre),
                     ('Monto Mensual', f'{monto_fmt} CLP'),
+                    ('Medio de Pago Enrolado', tarjeta_info),
                     ('Próximo Cobro Automático', fecha_venc_str),
                 ],
-                'nota_secundaria': 'Puedes descargar tus comprobantes de pago o administrar tus sucursales en cualquier momento desde tu panel.',
+                'nota_secundaria': 'Te enviaremos un aviso previo 2 días antes de cada cobro automático mensual. Puedes administrar tu plan o método de pago en cualquier momento desde Mi Perfil.',
+                'cta_url': url_dashboard,
+                'cta_texto': 'Comenzar a usar ClientBeat',
+            }
+        elif tipo_evento == 'aviso_previo':
+            periodo_fin = timezone.localtime(fecha_cobro_dt + timedelta(days=30)).strftime('%d/%m/%Y') if fecha_cobro_dt else '-'
+            asunto = f"📅 Recordatorio: En 2 días se realizará tu cobro automático — {negocio.nombre}"
+            cuerpo = (
+                f"Hola {usuario_nombre},\n\n"
+                f"Te informamos que en 2 días ({fecha_venc_str}) se procesará el cobro automático mensual de tu suscripción en ClientBeat.\n"
+                f"• Plan contratado: {plan_nombre}\n"
+                f"• Período a cobrar: {fecha_venc_str} al {periodo_fin}\n"
+                f"• Monto y moneda: {monto_fmt} CLP\n"
+                f"• Tarjeta registrada: {tarjeta_info}\n\n"
+                f"Si deseas gestionar tu método de pago o cambiar de plan antes del cobro, hazlo aquí: {url_perfil}"
+            )
+            ctx_html = {
+                'asunto': asunto,
+                'badge_texto': 'Aviso Previo de Cobro · 2 Días',
+                'titulo_header': 'Tu próximo cobro automático es en 2 días',
+                'subtitulo_header': f'{negocio.nombre} · {plan_nombre}',
+                'usuario_nombre': usuario_nombre,
+                'mensaje_principal': f"Te recordamos que el {fecha_venc_str} se ejecutará el cobro automático mensual de tu {plan_nombre} para '{negocio.nombre}'. No necesitas realizar ninguna acción si deseas continuar normalmente.",
+                'box_bg': '#eef4ff',
+                'box_border': '#0B3EA6',
+                'box_title_color': '#0B3EA6',
+                'box_titulo': 'Detalle del Próximo Cobro Automático',
+                'detalles': [
+                    ('Fecha del Cobro', fecha_venc_str),
+                    ('Monto y Moneda', f'{monto_fmt} CLP'),
+                    ('Plan Contratado', plan_nombre),
+                    ('Período que se Cobra', f'{fecha_venc_str} al {periodo_fin}'),
+                    ('Tarjeta a Utilizar', tarjeta_info),
+                ],
+                'nota_secundaria': 'Si necesitas actualizar tu tarjeta, revisar tu plan o gestionar tu suscripción antes del cobro, puedes hacerlo directamente desde tu cuenta.',
                 'cta_url': url_perfil,
-                'cta_texto': 'Ir a Mi Suscripción',
+                'cta_texto': 'Gestionar Método de Pago o Plan',
             }
         elif tipo_evento == 'renovacion':
             asunto = f"🧾 Comprobante de Renovación Mensual — {negocio.nombre}"
@@ -370,9 +413,9 @@ class IniciarSuscripcionFlowView(LoginRequiredMixin, View):
         suscripcion.flow_plan_id = flow_plan_code
         suscripcion.save(update_fields=['flow_customer_id', 'flow_plan_id'])
 
-        # 4. Iniciar Enrolamiento de Tarjeta Oneclick
-        domain = getattr(settings, 'SITE_DOMAIN', request.build_absolute_uri('/')[:-1]).rstrip('/')
-        url_retorno = f"{domain}/billing/flow/tarjeta-retorno/"
+        # 4. Iniciar Enrolamiento de Tarjeta Oneclick (URL centralizada vía reverse + SITE_URL)
+        from core.url_utils import build_site_url
+        url_retorno = build_site_url('billing:flow_tarjeta_retorno', request=request)
 
         registro_resp = flow_service.iniciar_registro_tarjeta(
             customer_id=customer_id,
@@ -495,15 +538,71 @@ class RetornoRegistroTarjetaFlowView(View):
                         )
                         enviar_email_evento_facturacion(suscripcion, 'activacion', monto=monto)
 
+            if suscripcion:
+                if request.user.is_authenticated:
+                    request.session['flow_plan_validado_id'] = str(suscripcion.id)
+                    request.session.modified = True
+                    messages.success(request, '🎉 ¡Tu plan está validado! Tu pago fue exitoso, ya puedes comenzar a utilizar la plataforma.')
+                from django.urls import reverse
+                return redirect(f"{reverse('billing:flow_plan_validado')}?sid={suscripcion.id}")
+
             if request.user.is_authenticated:
-                messages.success(request, '🎉 ¡Tu tarjeta ha sido registrada exitosamente! Tu suscripción ClientBeat está activa.')
-            return redirect('/dashboard/?flow_activated=1')
+                messages.success(request, '🎉 ¡Tu plan está validado! Tu pago fue exitoso, ya puedes comenzar a utilizar la plataforma.')
+            return redirect('billing:flow_plan_validado')
 
         if request.user.is_authenticated:
             messages.error(request, 'El registro de tu tarjeta fue cancelado o rechazado por la pasarela. Completa el pago para activar tu cuenta.')
         if suscripcion and suscripcion.estado == EstadoSuscripcionChoices.PENDIENTE:
             return redirect('/accounts/onboarding/?paso=3')
         return redirect('/billing/bloqueado/?flow_error=1')
+
+
+class PlanValidadoView(TemplateView):
+    """
+    Pantalla final de confirmación tras el enrolamiento/pago exitoso en Flow.
+    Muestra claramente '¡Tu plan está validado!' con el resumen del plan y acceso directo al Dashboard.
+    """
+    template_name = 'billing/plan_validado.html'
+
+    def get_context_data(self, **kwargs):
+        ctx = super().get_context_data(**kwargs)
+        sid = self.request.session.get('flow_plan_validado_id') or self.request.GET.get('sid')
+        suscripcion = None
+        if sid:
+            try:
+                suscripcion = Suscripcion.objects.select_related('negocio', 'plan').filter(
+                    id=sid,
+                    estado=EstadoSuscripcionChoices.ACTIVA,
+                ).first()
+            except Exception:
+                suscripcion = None
+        if not suscripcion and self.request.user.is_authenticated:
+            negocio = getattr(self.request, 'negocio', None) or self.request.user.negocios_permitidos_qs().first()
+            if negocio:
+                suscripcion = Suscripcion.objects.select_related('negocio', 'plan').filter(
+                    negocio=negocio,
+                    estado=EstadoSuscripcionChoices.ACTIVA,
+                ).first()
+
+        monto_fmt = '0'
+        tarjeta_info = 'Tarjeta enrolada en Flow'
+        fecha_proximo_cobro = '-'
+        if suscripcion:
+            cant_locales = suscripcion.negocio.locales.filter(estado='ACTIVO').count() or 1
+            monto = suscripcion.plan.calcular_monto_mensual(cant_locales) if suscripcion.plan else 0
+            monto_fmt = f"{int(monto):,}".replace(',', '.')
+            tarjeta_info = f"{suscripcion.tarjeta_tipo or 'Tarjeta'} •••• {suscripcion.tarjeta_ultimos_4 or '****'}"
+            dt_prox = suscripcion.proximo_ciclo or suscripcion.fecha_vencimiento
+            if dt_prox:
+                fecha_proximo_cobro = timezone.localtime(dt_prox).strftime('%d/%m/%Y')
+
+        ctx.update({
+            'suscripcion': suscripcion,
+            'monto_fmt': monto_fmt,
+            'tarjeta_info': tarjeta_info,
+            'fecha_proximo_cobro': fecha_proximo_cobro,
+        })
+        return ctx
 
 
 class IniciarPagoFlowView(LoginRequiredMixin, View):

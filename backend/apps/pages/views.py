@@ -2060,8 +2060,8 @@ def descargar_qr_png(request, local_id):
         if local.negocio_id not in permitidos:
             raise Http404("Local no encontrado.")
 
-    domain = getattr(settings, 'SITE_DOMAIN', request.build_absolute_uri('/')[:-1]).rstrip('/')
-    qr_url = f"{domain}/e/{local.qr_token}/"
+    from core.url_utils import build_site_url
+    qr_url = build_site_url(f'/e/{local.qr_token}/', request=request)
 
     color_raw = (request.GET.get('color') or '#0B3EA6').strip()
     fill_color = color_raw if re.match(r'^#[0-9A-Fa-f]{6}$', color_raw) else '#0B3EA6'
