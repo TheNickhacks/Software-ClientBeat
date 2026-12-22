@@ -7,7 +7,7 @@ from decimal import Decimal
 from typing import List, Optional, Dict, Tuple
 from django.db import transaction
 
-from apps.businesses.models import Local, Negocio
+from apps.businesses.models import Local, Negocio, SnapshotReputacion
 from apps.geo.models import Rubro, Comuna
 from apps.reputation.models import ResenaGoogle, Benchmark, SentimientoChoices
 from apps.reputation.google_client import (
@@ -32,6 +32,11 @@ class SyncLocalResult:
     skip_duplicadas: int
     rating_sync_ok: bool
     error: Optional[str] = None
+    place_nombre_oficial: Optional[str] = None
+    place_direccion_oficial: Optional[str] = None
+    rating_oficial: Optional[Decimal] = None
+    total_opiniones_oficial: Optional[int] = None
+    resenas_entregadas_api: int = 0
 
 
 @dataclass
@@ -105,6 +110,18 @@ class GooglePlacesSyncService:
         en el Local y sincroniza sus últimas reseñas vía Google Places API.
         """
         fallback_q = f"{local.nombre} {local.comuna.nombre if local.comuna else (local.ciudad or '')}".strip()
+        if getattr(settings, 'USE_MOCK_GOOGLE_PLACES', False):
+            err_msg = 'Modo simulación deshabilitado para producción: configura GOOGLE_PLACES_API_KEY válida y USE_MOCK_GOOGLE_PLACES=False.'
+            return SyncLocalResult(
+                local_id=str(local.id),
+                nombre=local.nombre,
+                place_id_usado=local.google_place_id,
+                nuevas_resenas=0,
+                actualizadas_resenas=0,
+                skip_duplicadas=0,
+                rating_sync_ok=False,
+                error=err_msg,
+            )
         try:
             if google_maps_url and google_maps_url.strip():
                 pid, info = GoogleMapsUrlResolver.resolver_place_id(
@@ -112,15 +129,9 @@ class GooglePlacesSyncService:
                     self.client,
                     fallback_query=fallback_q,
                 )
-                update_fields = ['google_place_id']
-                local.google_place_id = pid
-                if info.get('lat') is not None and info.get('lng') is not None:
-                    local.latitud = Decimal(str(round(info['lat'], 6)))
-                    local.longitud = Decimal(str(round(info['lng'], 6)))
-                    update_fields.extend(['latitud', 'longitud'])
-                local.save(update_fields=update_fields)
             else:
-                pid = self._resolver_place_id(local)
+                pid = (local.google_place_id or '').strip() or None
+                info = {}
                 if not pid:
                     return SyncLocalResult(
                         local_id=str(local.id),
@@ -130,11 +141,24 @@ class GooglePlacesSyncService:
                         actualizadas_resenas=0,
                         skip_duplicadas=0,
                         rating_sync_ok=False,
-                        error='Este local aún no tiene un link de Google Maps conectado.',
+                        error='Este local aún no tiene un enlace o Place ID de Google Maps vinculado.',
                     )
 
             place = self.client.get_place(pid)
             if not place:
+                err_no_place = f'Google Places API no devolvió detalles para el Place ID "{pid}".'
+                SnapshotReputacion.objects.create(
+                    local=local,
+                    competidor=None,
+                    calificacion=None,
+                    opiniones=None,
+                    datos={
+                        'fuente': 'GOOGLE_PLACES_API',
+                        'ok': False,
+                        'place_id': pid,
+                        'error': err_no_place,
+                    },
+                )
                 return SyncLocalResult(
                     local_id=str(local.id),
                     nombre=local.nombre,
@@ -143,16 +167,48 @@ class GooglePlacesSyncService:
                     actualizadas_resenas=0,
                     skip_duplicadas=0,
                     rating_sync_ok=False,
-                    error='Google Places no devolvió detalles para este perfil.',
+                    error=err_no_place,
                 )
 
-            # Actualizar coordenadas si Google las retornó
+            # Persistir Place ID y coordenadas verificadas contra la respuesta real de Google
+            update_fields = []
+            if local.google_place_id != pid:
+                local.google_place_id = pid
+                update_fields.append('google_place_id')
             if place.latitud is not None and place.longitud is not None:
                 local.latitud = place.latitud
                 local.longitud = place.longitud
-                local.save(update_fields=['latitud', 'longitud'])
+                update_fields.extend(['latitud', 'longitud'])
+            elif info.get('lat') is not None and info.get('lng') is not None:
+                local.latitud = Decimal(str(round(info['lat'], 6)))
+                local.longitud = Decimal(str(round(info['lng'], 6)))
+                update_fields.extend(['latitud', 'longitud'])
+            if update_fields:
+                local.save(update_fields=list(dict.fromkeys(update_fields)))
 
             nuevas, actualizadas, skip = self._upsert_resenas(local, place.opiniones)
+            entregadas_n = len(place.opiniones or [])
+            total_oficial = place.numero_opiniones
+            es_parcial = bool(total_oficial is not None and entregadas_n < total_oficial)
+
+            SnapshotReputacion.objects.create(
+                local=local,
+                competidor=None,
+                calificacion=place.rating,
+                opiniones=total_oficial,
+                datos={
+                    'fuente': 'GOOGLE_PLACES_API',
+                    'ok': True,
+                    'place_id': pid,
+                    'nombre_google': place.nombre,
+                    'direccion_google': place.direccion,
+                    'rubro_google': place.rubro_google,
+                    'resenas_entregadas_api': entregadas_n,
+                    'es_muestra_parcial': es_parcial,
+                    'error': None,
+                },
+            )
+
             return SyncLocalResult(
                 local_id=str(local.id),
                 nombre=local.nombre,
@@ -162,9 +218,29 @@ class GooglePlacesSyncService:
                 skip_duplicadas=skip,
                 rating_sync_ok=True,
                 error=None,
+                place_nombre_oficial=place.nombre,
+                place_direccion_oficial=place.direccion,
+                rating_oficial=place.rating,
+                total_opiniones_oficial=total_oficial,
+                resenas_entregadas_api=entregadas_n,
             )
         except Exception as e:
             logger.warning('Error sincronizando Google Maps para Local %s: %s', local.id, e)
+            try:
+                SnapshotReputacion.objects.create(
+                    local=local,
+                    competidor=None,
+                    calificacion=None,
+                    opiniones=None,
+                    datos={
+                        'fuente': 'GOOGLE_PLACES_API',
+                        'ok': False,
+                        'place_id': local.google_place_id,
+                        'error': str(e),
+                    },
+                )
+            except Exception:
+                pass
             return SyncLocalResult(
                 local_id=str(local.id),
                 nombre=local.nombre,
@@ -177,31 +253,9 @@ class GooglePlacesSyncService:
             )
 
     def _resolver_place_id(self, local: Local) -> Optional[str]:
-        if local.google_place_id:
-            return local.google_place_id
-        # construir query con texto
-        partes = [local.nombre]
-        if local.comuna:
-            partes.append(str(local.comuna))
-        elif local.ciudad:
-            partes.append(local.ciudad)
-        query = ', '.join(p for p in partes if p)
-        try:
-            resultados = self.client.search_places_text(query, max_results=3)
-        except Exception as e:
-            logger.warning('No se pudo resolver place_id por texto para Local %s: %s', local.id, e)
-            return None
-        if not resultados:
-            return None
-        top = resultados[0]
-        pid = top.get('place_id') or top.get('id')
-        if pid:
-            try:
-                local.google_place_id = pid
-                local.save(update_fields=['google_place_id'])
-            except Exception:
-                pass
-        return pid
+        """Devuelve únicamente el Place ID explícitamente vinculado al local (sin adivinar homónimos)."""
+        pid = (local.google_place_id or '').strip()
+        return pid or None
 
     def _calcular_sub_ratings(self, calificacion: int, comentario: Optional[str]) -> dict:
         base = float(calificacion)
@@ -244,14 +298,14 @@ class GooglePlacesSyncService:
             )
             existente = qs.first()
             sent, score = AnalizadorSentimientoSimple.analizar(rev.comentario)
-            sub_ratings = self._calcular_sub_ratings(rev.calificacion, rev.comentario)
+            # No se asignan categorías ni sub-ratings por suposición sobre reseñas de Google Maps
             data = dict(
                 autor_nombre=rev.autor_nombre,
                 autor_foto_url=rev.autor_foto_url,
                 calificacion=rev.calificacion,
                 comentario=rev.comentario,
                 fecha_google=rev.fecha_google,
-                sub_ratings=sub_ratings,
+                sub_ratings={},
             )
             if sent is not None:
                 data['sentimiento'] = sent
@@ -433,58 +487,13 @@ class GooglePlacesSyncService:
 
     # --------- sync por local ---------
     def sincronizar_local(self, local: Local) -> SyncLocalResult:
-        pid = None
-        rating_sync_ok = False
-        nuevas = actualizadas = skip = 0
-        error: Optional[str] = None
-        try:
-            pid = self._resolver_place_id(local)
-            if not pid:
-                error = 'No se pudo resolver google_place_id para este local.'
-            else:
-                detalles = self.client.get_place(pid)
-                if detalles is None:
-                    error = f'Google devolvió place vacío para place_id={pid}'
-                else:
-                    # actualizar datos geo local si están vacíos
-                    updates = []
-                    if not local.latitud and detalles.latitud:
-                        local.latitud = detalles.latitud
-                        updates.append('latitud')
-                    if not local.longitud and detalles.longitud:
-                        local.longitud = detalles.longitud
-                        updates.append('longitud')
-                    if not local.direccion and detalles.direccion:
-                        local.direccion = detalles.direccion
-                        updates.append('direccion')
-                    if not local.ciudad and detalles.comuna:
-                        local.ciudad = detalles.comuna
-                        updates.append('ciudad')
-                    if updates:
-                        try:
-                            local.save(update_fields=updates)
-                        except Exception as e:
-                            logger.warning('No se pudieron guardar datos geo Local %s: %s', local.id, e)
-                    nuevas, actualizadas, skip = self._upsert_resenas(local, detalles.opiniones)
-                    rating_sync_ok = True
-            # benchmark incluso si no hay reseñas (para que exista ranking)
+        res = self.sincronizar_desde_url(local, google_maps_url=None)
+        if res.rating_sync_ok and res.place_id_usado:
             try:
                 self.calcular_benchmark(local)
             except Exception as e:
                 logger.warning('Error calculando benchmark Local %s: %s', local.id, e)
-        except Exception as e:
-            error = f'{type(e).__name__}: {e}'
-            logger.exception('Error sincronizando Local %s', local.id)
-        return SyncLocalResult(
-            local_id=str(local.id),
-            nombre=local.nombre,
-            place_id_usado=pid,
-            nuevas_resenas=nuevas,
-            actualizadas_resenas=actualizadas,
-            skip_duplicadas=skip,
-            rating_sync_ok=rating_sync_ok,
-            error=error,
-        )
+        return res
 
     def sincronizar_todos(self, locales_qs=None) -> List[SyncLocalResult]:
         if locales_qs is None:

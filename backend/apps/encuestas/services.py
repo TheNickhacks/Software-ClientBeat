@@ -1,368 +1,366 @@
-import re
-import unicodedata
 from typing import Any, Dict, List, Optional, Tuple
 
 from apps.encuestas.models import EmocionCSATChoices, MotivoEvaluacionChoices
-from apps.reputation.services import AnalizadorSentimientoSimple
 
+# Definición oficial y única de los motivos seleccionables en la encuesta QR
+MOTIVOS_QR_ORDENADOS: List[Tuple[str, str, str, str]] = [
+    (MotivoEvaluacionChoices.SERVICIO_CLIENTE, 'Servicio al cliente', 'fa-user-tie', 'blue'),
+    (MotivoEvaluacionChoices.CALIDAD_PRODUCTOS, 'Calidad de productos', 'fa-gem', 'purple'),
+    (MotivoEvaluacionChoices.CALIDAD_PRECIO, 'Relación calidad-precio', 'fa-scale-balanced', 'emerald'),
+    (MotivoEvaluacionChoices.AMBIENTE, 'Ambiente', 'fa-couch', 'amber'),
+]
 
-def _norm(texto: Optional[str]) -> str:
-    """Normaliza a minúsculas sin tildes para coincidencias robustas en español."""
-    if not texto:
-        return ''
-    nfkd = unicodedata.normalize('NFKD', str(texto).lower())
-    return ''.join(c for c in nfkd if not unicodedata.combining(c))
-
-
-# Mapeo explícito desde las 4 casillas del formulario QR hacia las dimensiones canónicas del rubro
-MOTIVO_QR_A_DIMENSION: Dict[str, str] = {
-    MotivoEvaluacionChoices.SERVICIO_CLIENTE: 'ATENCION',
-    MotivoEvaluacionChoices.CALIDAD_PRODUCTOS: 'PRODUCTO',
-    MotivoEvaluacionChoices.CALIDAD_PRECIO: 'PRODUCTO',
-    MotivoEvaluacionChoices.AMBIENTE: 'ESPACIO',
+MOTIVOS_QR_MAP: Dict[str, Dict[str, str]] = {
+    key: {'key': key, 'label': label, 'icon': icon, 'color': color}
+    for key, label, icon, color in MOTIVOS_QR_ORDENADOS
 }
 
-MOTIVO_QR_ATRIBUTO_BASE: Dict[str, str] = {
-    MotivoEvaluacionChoices.SERVICIO_CLIENTE: 'Servicio al cliente',
-    MotivoEvaluacionChoices.CALIDAD_PRODUCTOS: 'Calidad de productos',
-    MotivoEvaluacionChoices.CALIDAD_PRECIO: 'Relación calidad-precio',
-    MotivoEvaluacionChoices.AMBIENTE: 'Ambiente del local',
+# Equivalencia determinista solo para respuestas antiguas que guardaron csat_emocion antes de existir csat_puntaje (0-10)
+EMOCION_LEGACY_A_PUNTAJE_10: Dict[str, int] = {
+    EmocionCSATChoices.MUY_FELIZ: 10,
+    EmocionCSATChoices.FELIZ: 8,
+    EmocionCSATChoices.NEUTRAL: 5,
+    EmocionCSATChoices.INSATISFECHO: 3,
+    EmocionCSATChoices.MUY_INSATISFECHO: 1,
 }
 
-ORDEN_DIMENSIONES = ('PRODUCTO', 'ATENCION', 'LIMPIEZA', 'ESPACIO')
-
-DIMENSIONES_BASE: Dict[str, Dict[str, Any]] = {
-    'PRODUCTO': {
-        'key': 'PRODUCTO',
-        'nombre': 'Calidad de Producto / Servicio',
-        'icono': 'fa-mug-hot',
-        'color': 'amber',
-        'keywords': [
-            'producto', 'calidad', 'precio', 'valor', 'caro', 'cara', 'barato', 'economico',
-            'variedad', 'stock', 'disponible', 'resultado', 'trabajo', 'servicio tecnico',
-            'comida', 'bebida', 'cafe', 'plato', 'sabor', 'rico', 'delicioso', 'fresco',
-            'frio', 'desabrido', 'porcion', 'cantidad', 'carta', 'menu', 'presentacion',
-            'tratamiento', 'corte', 'clase', 'equipo', 'maquina', 'entrega', 'pedido',
-        ],
-    },
-    'ATENCION': {
-        'key': 'ATENCION',
-        'nombre': 'Atención al Cliente',
-        'icono': 'fa-user-tie',
-        'color': 'cbblue',
-        'keywords': [
-            'atencion', 'personal', 'trato', 'amable', 'amabilidad', 'cordial', 'simpatico',
-            'rapido', 'rapidez', 'velocidad', 'espera', 'demora', 'demoro', 'lento', 'fila',
-            'caja', 'pago', 'cuenta', 'horario', 'empleado', 'vendedor', 'mesero', 'mesera',
-            'garzon', 'mozo', 'barista', 'recepcion', 'asesor', 'profesional', 'grosero',
-            'pesima atencion', 'mala atencion', 'mal atendido', 'atendieron', 'atender',
-        ],
-    },
-    'LIMPIEZA': {
-        'key': 'LIMPIEZA',
-        'nombre': 'Limpieza e Higiene',
-        'icono': 'fa-soap',
-        'color': 'emerald',
-        'keywords': [
-            'limpio', 'limpia', 'limpieza', 'aseo', 'higiene', 'higienico', 'bano', 'banos',
-            'sanitario', 'aseado', 'sucio', 'sucia', 'suciedad', 'basura', 'mancha', 'olor',
-            'mal olor', 'desinfectado', 'impecable', 'polvo', 'piso', 'vajilla', 'utensilios',
-        ],
-    },
-    'ESPACIO': {
-        'key': 'ESPACIO',
-        'nombre': 'Espacio y Ambiente',
-        'icono': 'fa-couch',
-        'color': 'purple',
-        'keywords': [
-            'ambiente', 'espacio', 'lugar', 'instalaciones', 'musica', 'ruido', 'ruidoso',
-            'tranquilo', 'decoracion', 'iluminacion', 'luz', 'temperatura', 'calor', 'aire',
-            'climatizacion', 'acogedor', 'comodo', 'incomodo', 'mobiliario', 'mesa', 'silla',
-            'asiento', 'estacionamiento', 'ubicacion', 'acceso', 'terraza', 'local bonito',
-        ],
-    },
+EMOCION_LABELS: Dict[str, str] = {
+    EmocionCSATChoices.MUY_FELIZ: 'Muy Feliz',
+    EmocionCSATChoices.FELIZ: 'Feliz',
+    EmocionCSATChoices.NEUTRAL: 'Neutral',
+    EmocionCSATChoices.INSATISFECHO: 'Insatisfecho',
+    EmocionCSATChoices.MUY_INSATISFECHO: 'Muy Insatisfecho',
 }
 
-PALABRAS_NEGATIVAS_CLAUSULA = (
-    'malo', 'mala', 'mal ', 'pesimo', 'pesima', 'horrible', 'terrible', 'sucio', 'sucia',
-    'lento', 'lenta', 'demora', 'demoro', 'frio', 'fria', 'caro', 'cara', 'ruidoso',
-    'incomodo', 'grosero', 'grosera', 'desabrido', 'falta', 'deficiente', 'pobre',
-    'desorden', 'hediondo', 'mal olor', 'no me gusto', 'nunca mas', 'decepcion',
-)
-PALABRAS_POSITIVAS_CLAUSULA = (
-    'bueno', 'buena', 'buen ', 'excelente', 'genial', 'rico', 'rica', 'delicioso',
-    'limpio', 'limpia', 'impecable', 'amable', 'cordial', 'rapido', 'rapida', 'acogedor',
-    'comodo', 'bonito', 'lindo', 'agradable', 'espectacular', 'recomiendo', '10/10',
-    'muy bien', 'felicitaciones', 'encanto', 'maravilloso',
-)
 
-SEPARADOR_CLAUSULAS_RE = re.compile(
-    r'\b(?:pero|sin embargo|aunque|salvo|excepto|eso si|por otro lado)\b|[.;!\n]+',
-    re.IGNORECASE,
-)
+def sincronizar_emocion_desde_puntaje(csat_puntaje: Optional[int]) -> Optional[str]:
+    """Deriva la categoría de emoción CSAT de forma determinista desde el puntaje 0-10."""
+    if csat_puntaje is None:
+        return None
+    if csat_puntaje >= 9:
+        return EmocionCSATChoices.MUY_FELIZ
+    if csat_puntaje >= 7:
+        return EmocionCSATChoices.FELIZ
+    if csat_puntaje >= 5:
+        return EmocionCSATChoices.NEUTRAL
+    if csat_puntaje >= 3:
+        return EmocionCSATChoices.INSATISFECHO
+    return EmocionCSATChoices.MUY_INSATISFECHO
 
 
-class AnalizadorCategoriasQR:
+def clasificar_nps_puntaje(nps_puntaje: Optional[int]) -> Optional[str]:
+    """Clasifica NPS 0-10 en Promotor (9-10), Pasivo (7-8) o Detractor (0-6)."""
+    if nps_puntaje is None:
+        return None
+    if nps_puntaje >= 9:
+        return 'Promotor'
+    if nps_puntaje >= 7:
+        return 'Pasivo'
+    return 'Detractor'
+
+
+def identificar_cliente_qr(respuesta: Any) -> Tuple[str, bool]:
     """
-    Motor unificado para clasificar respuestas QR (y consolidarlas con reseñas Google)
-    según las dimensiones y atributos reales del rubro del negocio.
+    Determina de forma unificada para Dashboard y Excel si la respuesta es Anónima o Identificada.
+    Si es_anonima=True o no dejó nombre ni correo, se clasifica siempre como Anónimo.
     """
+    if getattr(respuesta, 'es_anonima', False):
+        return 'Anónimo', True
+    meta = respuesta.metadata if isinstance(getattr(respuesta, 'metadata', None), dict) else {}
+    nombre = (meta.get('nombre') or meta.get('autor') or meta.get('cliente') or '').strip()
+    email = (getattr(respuesta, 'email_opcional', None) or '').strip()
+    if not nombre and email:
+        nombre = email.split('@')[0]
+    if not nombre:
+        return 'Anónimo', True
+    return nombre, False
 
-    @classmethod
-    def construir_config_rubro(cls, rubro: Any = None) -> Dict[str, Any]:
-        """
-        Construye en 1 consulta el mapa de dimensiones, etiquetas y atributos/sinónimos
-        para el rubro del negocio, con fallback limpio para los 37 rubros del catálogo.
-        """
-        rubro_nombre = getattr(rubro, 'nombre', None) or 'General'
-        tipo_oferta = getattr(rubro, 'tipo_oferta', 'MIXTO') or 'MIXTO'
-        tipo_canal = getattr(rubro, 'tipo_canal', 'LOCAL_FISICO') or 'LOCAL_FISICO'
 
-        dims: Dict[str, Dict[str, Any]] = {}
-        for key in ORDEN_DIMENSIONES:
-            base = DIMENSIONES_BASE[key]
-            nombre_default = base['nombre']
-            if key == 'PRODUCTO' and tipo_oferta == 'SERVICIO':
-                nombre_default = 'Calidad del Servicio'
-            elif key == 'ESPACIO' and tipo_canal == 'RUBRO_ONLINE':
-                nombre_default = 'Experiencia Digital / Plataforma'
-            dims[key] = {
-                'key': key,
-                'nombre': base['nombre'],
-                'nombre_rubro': nombre_default,
-                'descripcion': '',
-                'icono': base['icono'],
-                'color': base['color'],
-                'keywords_norm': [_norm(kw) for kw in base['keywords']],
-                'atributos': [],  # List[Tuple[nombre_original, List[kw_norm]]]
-                'atributos_ejemplos': [],
-            }
+def clasificar_respuesta_qr(respuesta: Any) -> Dict[str, Any]:
+    """
+    Fuente ÚNICA de verdad para clasificar cualquier RespuestaEncuesta (nueva o antigua),
+    basada exclusivamente en los campos respondidos por la persona en la encuesta QR.
+    No inventa categorías ni atributos a partir de suposiciones sobre el texto.
+    """
+    nps_val = getattr(respuesta, 'nps_puntaje', None)
+    nps_cat = clasificar_nps_puntaje(nps_val)
 
-        if rubro is not None and hasattr(rubro, 'dimensiones'):
-            for rd in rubro.dimensiones.prefetch_related('atributos').all():
-                target_key = rd.tipo if rd.tipo in dims else 'PRODUCTO'
-                d_entry = dims[target_key]
-                if rd.tipo in dims and rd.nombre:
-                    d_entry['nombre_rubro'] = rd.nombre
-                if rd.descripcion:
-                    d_entry['descripcion'] = rd.descripcion
-                for attr in rd.atributos.all():
-                    attr_kws = [_norm(attr.nombre)]
-                    if isinstance(attr.sinonimos, list):
-                        attr_kws.extend(_norm(s) for s in attr.sinonimos if s)
-                    attr_kws = [k for k in attr_kws if len(k) >= 3]
-                    d_entry['atributos'].append((attr.nombre, attr_kws))
-                    d_entry['keywords_norm'].extend(attr_kws)
-                    if len(d_entry['atributos_ejemplos']) < 5:
-                        d_entry['atributos_ejemplos'].append(attr.nombre)
+    csat_pts = getattr(respuesta, 'csat_puntaje', None)
+    csat_emo = getattr(respuesta, 'csat_emocion', None) or None
 
-        for key, d_entry in dims.items():
-            d_entry['keywords_norm'] = list(dict.fromkeys(k for k in d_entry['keywords_norm'] if k))
-            if not d_entry['atributos_ejemplos']:
-                ejemplos_fallback = {
-                    'PRODUCTO': ['Calidad general', 'Relación calidad-precio', 'Variedad y presentación'],
-                    'ATENCION': ['Amabilidad del personal', 'Rapidez en atención', 'Resolución de dudas'],
-                    'LIMPIEZA': ['Limpieza de instalaciones', 'Higiene de baños', 'Orden general'],
-                    'ESPACIO': ['Comodidad y ambiente', 'Música e iluminación', 'Climatización'],
-                }
-                d_entry['atributos_ejemplos'] = ejemplos_fallback[key]
+    # Compatibilidad bidireccional entre respuestas nuevas (csat_puntaje 0-10) y antiguas (solo csat_emocion)
+    if csat_pts is not None:
+        csat_emo_efectiva = sincronizar_emocion_desde_puntaje(csat_pts)
+        csat_pts_efectivo = int(csat_pts)
+        csat_es_legacy = False
+    elif csat_emo in EMOCION_LEGACY_A_PUNTAJE_10:
+        csat_emo_efectiva = csat_emo
+        csat_pts_efectivo = EMOCION_LEGACY_A_PUNTAJE_10[csat_emo]
+        csat_es_legacy = True
+    else:
+        csat_emo_efectiva = None
+        csat_pts_efectivo = None
+        csat_es_legacy = False
 
-        return {
-            'rubro_id': getattr(rubro, 'id', None),
-            'rubro_nombre': rubro_nombre,
-            'dimensiones': dims,
+    # Bucket de satisfacción CSAT (Satisfactorio / Pasivo / Insatisfecho)
+    if csat_pts_efectivo is not None:
+        if csat_pts_efectivo >= 7:
+            csat_bucket = 'satisfactorio'
+            polaridad = 'POSITIVO'
+        elif csat_pts_efectivo >= 5:
+            csat_bucket = 'pasivos'
+            polaridad = 'NEUTRO'
+        else:
+            csat_bucket = 'insatisfechos'
+            polaridad = 'NEGATIVO'
+    elif nps_val is not None:
+        # Solo si una encuesta antigua desactivó CSAT y únicamente preguntó NPS
+        if nps_val >= 9:
+            csat_bucket = 'satisfactorio'
+            polaridad = 'POSITIVO'
+        elif nps_val >= 7:
+            csat_bucket = 'pasivos'
+            polaridad = 'NEUTRO'
+        else:
+            csat_bucket = 'insatisfechos'
+            polaridad = 'NEGATIVO'
+    else:
+        csat_bucket = None
+        polaridad = None
+
+    motivo_raw = (getattr(respuesta, 'motivo_evaluacion', None) or '').strip()
+    motivo_info = MOTIVOS_QR_MAP.get(motivo_raw)
+    motivo_key = motivo_info['key'] if motivo_info else None
+    motivo_label = motivo_info['label'] if motivo_info else None
+
+    nombre_cliente, es_anonimo = identificar_cliente_qr(respuesta)
+
+    csat_grupo_map = {
+        'satisfactorio': 'SATISFACTORIO',
+        'pasivos': 'PASIVO',
+        'insatisfechos': 'INSATISFECHO',
+    }
+
+    return {
+        'nps_puntaje': nps_val,
+        'nps_categoria': nps_cat or 'Sin dato',
+        'csat_puntaje': csat_pts,
+        'csat_puntaje_efectivo': csat_pts_efectivo,
+        'csat_tiene_valor': csat_pts_efectivo is not None,
+        'csat_es_legacy': csat_es_legacy,
+        'csat_emocion': csat_emo_efectiva,
+        'csat_emocion_label': EMOCION_LABELS.get(csat_emo_efectiva) if csat_emo_efectiva else None,
+        'csat_bucket': csat_bucket,
+        'csat_grupo': csat_grupo_map.get(csat_bucket),
+        'polaridad': polaridad,
+        'tiene_motivo': bool(motivo_key),
+        'motivo_key': motivo_key,
+        'motivo_label': motivo_label,
+        'motivo_icon': motivo_info['icon'] if motivo_info else 'fa-tag',
+        'motivo_color': motivo_info['color'] if motivo_info else 'slate',
+        'nombre_cliente': nombre_cliente,
+        'es_cliente_anonimo': es_anonimo,
+    }
+
+
+def consolidar_encuestas_qr(respuestas_iterable) -> Dict[str, Any]:
+    """
+    Calcula en una sola pasada todos los indicadores, promedios, distribuciones y motivos
+    a partir de las respuestas reales filtradas.
+    Excluye cualquier motivo con 0 respuestas ('solo lo evaluado').
+    """
+    respuestas = list(respuestas_iterable)
+    total = len(respuestas)
+
+    nps_vals: List[int] = []
+    promotores = pasivos = detractores = 0
+
+    csat_vals_10: List[int] = []
+    muy_feliz = feliz = neutral = insatisfecho = muy_insatisfecho = 0
+
+    motivos_acc: Dict[str, Dict[str, Any]] = {
+        key: {
+            'key': key,
+            'label': label,
+            'icon': icon,
+            'color': color,
+            'count': 0,
+            'satisfactorio': 0,
+            'pasivos': 0,
+            'insatisfechos': 0,
+            'pos': 0,
+            'neu': 0,
+            'neg': 0,
+            'csat_sum': 0.0,
+            'csat_n': 0,
+            'nps_sum': 0.0,
+            'nps_n': 0,
         }
+        for key, label, icon, color in MOTIVOS_QR_ORDENADOS
+    }
+    sin_motivo_count = 0
+    clasificadas: List[Any] = []
 
-    @classmethod
-    def _polaridad_desde_puntajes(
-        cls,
-        nps_puntaje: Optional[int],
-        csat_puntaje: Optional[int],
-        csat_emocion: Optional[str],
-    ) -> str:
-        """Determina POSITIVO / NEUTRO / NEGATIVO desde CSAT y NPS de la respuesta QR."""
-        if csat_puntaje is not None:
-            if csat_puntaje >= 7:
-                return 'POSITIVO'
-            if csat_puntaje <= 4:
-                return 'NEGATIVO'
-            return 'NEUTRO'
-        if csat_emocion:
-            if csat_emocion in (EmocionCSATChoices.MUY_FELIZ, EmocionCSATChoices.FELIZ):
-                return 'POSITIVO'
-            if csat_emocion in (EmocionCSATChoices.INSATISFECHO, EmocionCSATChoices.MUY_INSATISFECHO):
-                return 'NEGATIVO'
-            if csat_emocion == EmocionCSATChoices.NEUTRAL:
-                return 'NEUTRO'
-        if nps_puntaje is not None:
-            if nps_puntaje >= 9:
-                return 'POSITIVO'
-            if nps_puntaje <= 6:
-                return 'NEGATIVO'
-            return 'NEUTRO'
-        return 'NEUTRO'
+    for r in respuestas:
+        info = clasificar_respuesta_qr(r)
+        r.qr_info = info
+        r.nombre_cliente = info['nombre_cliente']
+        r.es_cliente_anonimo = info['es_cliente_anonimo']
+        clasificadas.append(r)
 
-    @classmethod
-    def _polaridad_clausula(cls, clausula_raw: str, polaridad_default: str) -> str:
-        """Evalúa la polaridad específica de un fragmento/oración para soportar comentarios mixtos."""
-        sent_dicc, _ = AnalizadorSentimientoSimple.analizar(clausula_raw)
-        if sent_dicc in ('POSITIVO', 'NEGATIVO'):
-            return sent_dicc
-        c_norm = _norm(clausula_raw)
-        tiene_neg = any(w in c_norm for w in PALABRAS_NEGATIVAS_CLAUSULA)
-        tiene_pos = any(w in c_norm for w in PALABRAS_POSITIVAS_CLAUSULA)
-        if tiene_neg and not tiene_pos:
-            return 'NEGATIVO'
-        if tiene_pos and not tiene_neg:
-            return 'POSITIVO'
-        return polaridad_default
+        if info['nps_puntaje'] is not None:
+            nv = int(info['nps_puntaje'])
+            nps_vals.append(nv)
+            if nv >= 9:
+                promotores += 1
+            elif nv >= 7:
+                pasivos += 1
+            else:
+                detractores += 1
 
-    @classmethod
-    def detectar_dimensiones_en_texto(
-        cls,
-        texto: Optional[str],
-        rubro_cfg: Dict[str, Any],
-        polaridad_base: str = 'NEUTRO',
-    ) -> Tuple[Dict[str, str], List[str]]:
-        """
-        Analiza un texto por cláusulas y retorna:
-        - dict {dimension_key: polaridad_en_esa_dimension}
-        - lista de atributos del rubro detectados
-        """
-        if not texto or not str(texto).strip():
-            return {}, []
+        if info['csat_emocion'] is not None:
+            emo = info['csat_emocion']
+            if emo == EmocionCSATChoices.MUY_FELIZ:
+                muy_feliz += 1
+            elif emo == EmocionCSATChoices.FELIZ:
+                feliz += 1
+            elif emo == EmocionCSATChoices.NEUTRAL:
+                neutral += 1
+            elif emo == EmocionCSATChoices.INSATISFECHO:
+                insatisfecho += 1
+            elif emo == EmocionCSATChoices.MUY_INSATISFECHO:
+                muy_insatisfecho += 1
 
-        dims_cfg = rubro_cfg['dimensiones']
-        dim_polaridad: Dict[str, str] = {}
-        atributos_detectados: List[str] = []
+        if info['csat_puntaje_efectivo'] is not None:
+            csat_vals_10.append(info['csat_puntaje_efectivo'])
 
-        clausulas = [c.strip() for c in SEPARADOR_CLAUSULAS_RE.split(str(texto)) if c and c.strip()]
-        if not clausulas:
-            clausulas = [str(texto).strip()]
+        m_key = info['motivo_key']
+        if m_key and m_key in motivos_acc:
+            m_entry = motivos_acc[m_key]
+            m_entry['count'] += 1
+            bucket = info['csat_bucket']
+            if bucket == 'satisfactorio':
+                m_entry['satisfactorio'] += 1
+                m_entry['pos'] += 1
+            elif bucket == 'insatisfechos':
+                m_entry['insatisfechos'] += 1
+                m_entry['neg'] += 1
+            elif bucket == 'pasivos':
+                m_entry['pasivos'] += 1
+                m_entry['neu'] += 1
 
-        for cl in clausulas:
-            cl_norm = _norm(cl)
-            if not cl_norm:
-                continue
-            pol_cl = cls._polaridad_clausula(cl, polaridad_base)
-            for dim_key, d_info in dims_cfg.items():
-                matched_this_clause = False
-                for attr_nombre, attr_kws in d_info['atributos']:
-                    if any(kw in cl_norm for kw in attr_kws):
-                        matched_this_clause = True
-                        if attr_nombre not in atributos_detectados:
-                            atributos_detectados.append(attr_nombre)
-                if not matched_this_clause and any(kw in cl_norm for kw in d_info['keywords_norm']):
-                    matched_this_clause = True
+            if info['csat_puntaje_efectivo'] is not None:
+                m_entry['csat_sum'] += info['csat_puntaje_efectivo']
+                m_entry['csat_n'] += 1
+            if info['nps_puntaje'] is not None:
+                m_entry['nps_sum'] += int(info['nps_puntaje'])
+                m_entry['nps_n'] += 1
+        else:
+            sin_motivo_count += 1
 
-                if matched_this_clause:
-                    # Si ya había una mención previa en otra cláusula, prioriza hallazgo negativo para alertas/mejora
-                    prev = dim_polaridad.get(dim_key)
-                    if prev != 'NEGATIVO':
-                        dim_polaridad[dim_key] = pol_cl
+    total_nps = len(nps_vals)
+    promedio_nps = round(sum(nps_vals) / total_nps, 1) if total_nps > 0 else None
+    nps_score = round(100.0 * (promotores - detractores) / total_nps) if total_nps > 0 else None
+    nps_score_exact = round(100.0 * (promotores - detractores) / total_nps, 1) if total_nps > 0 else None
 
-        return dim_polaridad, atributos_detectados
+    if nps_score is None:
+        nps_badge = 'Sin evaluaciones'
+        nps_color = 'slate'
+    elif nps_score >= 50:
+        nps_badge = 'Excelente'
+        nps_color = 'emerald'
+    elif nps_score >= 0:
+        nps_badge = 'Bueno'
+        nps_color = 'amber'
+    else:
+        nps_badge = 'Crítico'
+        nps_color = 'rose'
 
-    @classmethod
-    def analizar_respuesta(
-        cls,
-        respuesta: Any,
-        rubro_cfg: Optional[Dict[str, Any]] = None,
-        usar_cache_metadata: bool = True,
-    ) -> Dict[str, Any]:
-        """
-        Clasifica una RespuestaEncuesta combinando:
-        1) Casilla motivo_evaluacion mapeada internamente a las dimensiones del rubro
-        2) Comentario libre + atributos/sinónimos del rubro + sentimiento por cláusula
-        3) Preguntas adicionales personalizadas (respuestas_custom en metadata)
-        """
-        meta = respuesta.metadata if isinstance(getattr(respuesta, 'metadata', None), dict) else {}
-        if rubro_cfg is None:
-            local = getattr(respuesta, 'local', None)
-            negocio = getattr(local, 'negocio', None) if local else None
-            rubro = getattr(negocio, 'rubro', None) if negocio else None
-            rubro_cfg = cls.construir_config_rubro(rubro)
+    csat_total = muy_feliz + feliz + neutral + insatisfecho + muy_insatisfecho
+    csat_satisfechos = muy_feliz + feliz
+    csat_insatisfechos = insatisfecho + muy_insatisfecho
+    csat_pct = round(100.0 * csat_satisfechos / csat_total, 1) if csat_total > 0 else None
+    csat_pct_int = round(csat_pct) if csat_pct is not None else None
+    promedio_csat_10 = round(sum(csat_vals_10) / len(csat_vals_10), 1) if csat_vals_10 else None
+    csat_escala_5 = round(promedio_csat_10 / 2.0, 2) if promedio_csat_10 is not None else None
 
-        if usar_cache_metadata and isinstance(meta.get('analisis_categorias'), dict):
-            cached = meta['analisis_categorias']
-            if cached.get('version') == 1 and cached.get('rubro_id') == rubro_cfg.get('rubro_id'):
-                return cached
+    # Solo incluir motivos realmente evaluados (count > 0)
+    total_con_motivo = sum(m['count'] for m in motivos_acc.values())
+    motivos_evaluados: List[Dict[str, Any]] = []
+    for key, _, _, _ in MOTIVOS_QR_ORDENADOS:
+        m = motivos_acc[key]
+        cnt = m['count']
+        if cnt <= 0:
+            continue
+        pct_motivo = round(100.0 * cnt / total_con_motivo, 1) if total_con_motivo > 0 else 0.0
+        pct_sat = round(100.0 * m['satisfactorio'] / cnt, 1)
+        pct_pas = round(100.0 * m['pasivos'] / cnt, 1)
+        pct_ins = round(100.0 * m['insatisfechos'] / cnt, 1)
+        motivos_evaluados.append({
+            'key': m['key'],
+            'nombre': m['label'],
+            'label': m['label'],
+            'icono': m['icon'],
+            'icon': m['icon'],
+            'color': m['color'],
+            'count': cnt,
+            'total': cnt,
+            'pct': pct_motivo,
+            'satisfactorio': m['satisfactorio'],
+            'pasivos': m['pasivos'],
+            'insatisfechos': m['insatisfechos'],
+            'pos': m['pos'],
+            'neu': m['neu'],
+            'neg': m['neg'],
+            'pct_satisfactorio': pct_sat,
+            'pct_pasivos': pct_pas,
+            'pct_insatisfechos': pct_ins,
+            'pct_pos': pct_sat,
+            'pct_neg': pct_ins,
+            'csat_promedio_10': round(m['csat_sum'] / m['csat_n'], 1) if m['csat_n'] > 0 else None,
+            'nps_promedio_10': round(m['nps_sum'] / m['nps_n'], 1) if m['nps_n'] > 0 else None,
+        })
 
-        dims_cfg = rubro_cfg['dimensiones']
-        polaridad_puntaje = cls._polaridad_desde_puntajes(
-            getattr(respuesta, 'nps_puntaje', None),
-            getattr(respuesta, 'csat_puntaje', None),
-            getattr(respuesta, 'csat_emocion', None),
-        )
-
-        comentario = getattr(respuesta, 'comentario', None) or ''
-        sent_texto, score_sent = AnalizadorSentimientoSimple.analizar(comentario)
-
-        dim_polaridad: Dict[str, str] = {}
-        atributos: List[str] = []
-
-        # 1. Mapeo interno directo desde motivo_evaluacion (las 4 casillas del QR)
-        motivo_key = getattr(respuesta, 'motivo_evaluacion', None) or ''
-        motivo_dim = MOTIVO_QR_A_DIMENSION.get(motivo_key)
-        if motivo_dim:
-            dim_polaridad[motivo_dim] = polaridad_puntaje
-            attr_motivo = MOTIVO_QR_ATRIBUTO_BASE.get(motivo_key)
-            if attr_motivo:
-                atributos.append(attr_motivo)
-
-        # 2. Detección enriquecida sobre el comentario libre (soporta hallazgos mixtos en otras dimensiones)
-        pol_base_texto = sent_texto if sent_texto in ('POSITIVO', 'NEGATIVO') else polaridad_puntaje
-        dims_texto, attrs_texto = cls.detectar_dimensiones_en_texto(comentario, rubro_cfg, pol_base_texto)
-        for d_key, d_pol in dims_texto.items():
-            if d_key not in dim_polaridad or d_pol == 'NEGATIVO':
-                dim_polaridad[d_key] = d_pol
-        for a in attrs_texto:
-            if a not in atributos:
-                atributos.append(a)
-
-        # 3. Evaluación de preguntas extra personalizadas (respuestas_custom)
-        resp_custom = meta.get('respuestas_custom') if isinstance(meta.get('respuestas_custom'), dict) else {}
-        for q_label, q_val in resp_custom.items():
-            if q_val is None or str(q_val).strip() == '':
-                continue
-            q_pol = polaridad_puntaje
-            texto_analizar = f"{q_label}"
-            try:
-                star_val = int(q_val)
-                q_pol = 'POSITIVO' if star_val >= 4 else ('NEUTRO' if star_val == 3 else 'NEGATIVO')
-            except (ValueError, TypeError):
-                val_up = str(q_val).strip().upper()
-                if val_up == 'SI':
-                    q_pol = 'POSITIVO'
-                elif val_up == 'NO':
-                    q_pol = 'NEGATIVO'
-                else:
-                    texto_analizar = f"{q_label}. {q_val}"
-                    q_pol = cls._polaridad_clausula(str(q_val), polaridad_puntaje)
-
-            dims_q, attrs_q = cls.detectar_dimensiones_en_texto(texto_analizar, rubro_cfg, q_pol)
-            for d_key, d_pol in dims_q.items():
-                if d_key not in dim_polaridad or d_pol == 'NEGATIVO':
-                    dim_polaridad[d_key] = q_pol if texto_analizar == f"{q_label}" else d_pol
-            for a in attrs_q:
-                if a not in atributos:
-                    atributos.append(a)
-
-        dimensiones_keys = [k for k in ORDEN_DIMENSIONES if k in dim_polaridad]
-        dimensiones_labels = [dims_cfg[k]['nombre_rubro'] for k in dimensiones_keys]
-
-        return {
-            'version': 1,
-            'rubro_id': rubro_cfg.get('rubro_id'),
-            'rubro_nombre': rubro_cfg.get('rubro_nombre', 'General'),
-            'motivo_key': motivo_key or None,
-            'motivo_dimension': motivo_dim,
-            'motivo_dimension_label': dims_cfg[motivo_dim]['nombre_rubro'] if motivo_dim else None,
-            'dimensiones': dimensiones_keys,
-            'dimensiones_labels': dimensiones_labels,
-            'dimensiones_polaridad': {k: dim_polaridad[k] for k in dimensiones_keys},
-            'atributos_detectados': atributos[:6],
-            'sentimiento_texto': sent_texto,
-            'score_sentimiento': float(score_sent) if score_sent is not None else None,
-            'polaridad_global': polaridad_puntaje,
-        }
+    return {
+        'tiene_datos': total > 0,
+        'total': total,
+        'respuestas_clasificadas': clasificadas,
+        # NPS
+        'tiene_nps': total_nps > 0,
+        'total_nps': total_nps,
+        'promedio_nps': promedio_nps,
+        'nps_score': nps_score,
+        'nps_score_exact': nps_score_exact,
+        'nps_badge': nps_badge,
+        'nps_color': nps_color,
+        'promotores': promotores,
+        'pasivos': pasivos,
+        'detractores': detractores,
+        'promotores_pct': round(100.0 * promotores / total_nps, 1) if total_nps > 0 else 0.0,
+        'pasivos_pct': round(100.0 * pasivos / total_nps, 1) if total_nps > 0 else 0.0,
+        'detractores_pct': round(100.0 * detractores / total_nps, 1) if total_nps > 0 else 0.0,
+        # CSAT
+        'tiene_csat': csat_total > 0,
+        'csat_total': csat_total,
+        'promedio_csat_10': promedio_csat_10,
+        'csat_escala_5': csat_escala_5,
+        'csat_satisfechos': csat_satisfechos,
+        'csat_insatisfechos': csat_insatisfechos,
+        'csat_pct': csat_pct,
+        'csat_pct_int': csat_pct_int,
+        'muy_feliz': muy_feliz,
+        'feliz': feliz,
+        'neutral': neutral,
+        'insatisfecho': insatisfecho,
+        'muy_insatisfecho': muy_insatisfecho,
+        'muy_feliz_pct': round(100.0 * muy_feliz / csat_total, 1) if csat_total > 0 else 0.0,
+        'feliz_pct': round(100.0 * feliz / csat_total, 1) if csat_total > 0 else 0.0,
+        'neutral_pct': round(100.0 * neutral / csat_total, 1) if csat_total > 0 else 0.0,
+        'insatisfecho_pct': round(100.0 * insatisfecho / csat_total, 1) if csat_total > 0 else 0.0,
+        'muy_insatisfecho_pct': round(100.0 * muy_insatisfecho / csat_total, 1) if csat_total > 0 else 0.0,
+        # Motivos evaluados (solo count > 0)
+        'tiene_motivos': len(motivos_evaluados) > 0,
+        'total_con_motivo': total_con_motivo,
+        'sin_motivo_count': sin_motivo_count,
+        'motivos_evaluados': motivos_evaluados,
+    }

@@ -153,22 +153,12 @@ class RespuestaEncuestaPublicaForm(forms.ModelForm):
         if resp.es_anonima:
             resp.email_opcional = None
 
-        # Sincronizar emoción CSAT a partir del puntaje 0-10 si no vino seleccionada
-        if resp.csat_puntaje is not None and not resp.csat_emocion:
-            p = resp.csat_puntaje
-            if p >= 9:
-                resp.csat_emocion = EmocionCSATChoices.MUY_FELIZ
-            elif p >= 7:
-                resp.csat_emocion = EmocionCSATChoices.FELIZ
-            elif p >= 5:
-                resp.csat_emocion = EmocionCSATChoices.NEUTRAL
-            elif p >= 3:
-                resp.csat_emocion = EmocionCSATChoices.INSATISFECHO
-            else:
-                resp.csat_emocion = EmocionCSATChoices.MUY_INSATISFECHO
+        # Sincronizar emoción CSAT de forma determinista desde el puntaje 0-10
+        from apps.encuestas.services import sincronizar_emocion_desde_puntaje
+        if resp.csat_puntaje is not None:
+            resp.csat_emocion = sincronizar_emocion_desde_puntaje(resp.csat_puntaje)
 
         # Extract custom responses into metadata
-
         respuestas_custom = {}
         if plantilla and plantilla.preguntas_extra:
             for idx, q in enumerate(plantilla.preguntas_extra):
@@ -179,11 +169,7 @@ class RespuestaEncuestaPublicaForm(forms.ModelForm):
         if not isinstance(resp.metadata, dict):
             resp.metadata = {}
         resp.metadata['respuestas_custom'] = respuestas_custom
-
-        from apps.encuestas.services import AnalizadorCategoriasQR
-        resp.metadata['analisis_categorias'] = AnalizadorCategoriasQR.analizar_respuesta(
-            resp, usar_cache_metadata=False
-        )
+        resp.metadata.pop('analisis_categorias', None)
 
         if commit:
             resp.save()

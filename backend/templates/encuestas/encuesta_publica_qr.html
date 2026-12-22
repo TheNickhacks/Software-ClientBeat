@@ -289,8 +289,8 @@
 
         <!-- Submit Button -->
         <div class="pt-2">
-          <button type="submit" class="w-full btn-brand hover:brightness-110 font-bold py-4 rounded-2xl shadow-lg text-lg transition-all hover:scale-[1.01] active:scale-[0.99] flex items-center justify-center gap-2">
-            <i class="fa fa-paper-plane"></i>Enviar mi opinión
+          <button type="submit" id="surveySubmitBtn" class="w-full btn-brand hover:brightness-110 font-bold py-4 rounded-2xl shadow-lg text-lg transition-all hover:scale-[1.01] active:scale-[0.99] flex items-center justify-center gap-2 disabled:opacity-60 disabled:cursor-not-allowed">
+            <i class="fa fa-paper-plane"></i><span>Enviar mi opinión</span>
           </button>
         </div>
         <div class="text-center text-[11px] text-slate-500 pt-1">
@@ -415,6 +415,17 @@
       });
     });
   });
+
+  // Prevención de doble envío en móviles / conexiones lentas
+  const surveyForm = document.getElementById('surveyForm');
+  const submitBtn = document.getElementById('surveySubmitBtn');
+  if (surveyForm && submitBtn) {
+    surveyForm.addEventListener('submit', function() {
+      submitBtn.disabled = true;
+      const span = submitBtn.querySelector('span');
+      if (span) span.textContent = 'Enviando opinión...';
+    });
+  }
 
 })();
 </script>

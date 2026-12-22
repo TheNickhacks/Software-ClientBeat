@@ -147,7 +147,7 @@
     <div class="mb-6 animate-fade-up delay-2 w-full">
       <div id="dashboardTabsNav" class="glass-effect rounded-2xl p-2 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 w-full text-center">
         {% for t in tabs %}
-          <a href="?tab={{ t.key }}&temporalidad={{ temporalidad_actual }}&ubicacion={{ ubicacion_actual }}{% if filtro_local_id %}&local={{ filtro_local_id }}{% endif %}{% if welcome %}&welcome=1{% endif %}"
+          <a href="?tab={{ t.key }}&temporalidad={{ temporalidad_actual }}{% if filtro_local_id %}&local={{ filtro_local_id }}{% endif %}{% if filtro_fecha_desde %}&fecha_desde={{ filtro_fecha_desde }}{% endif %}{% if filtro_fecha_hasta %}&fecha_hasta={{ filtro_fecha_hasta }}{% endif %}{% if filtro_fecha_exacta %}&fecha_exacta={{ filtro_fecha_exacta }}{% endif %}{% if filtro_nps_cat %}&nps_cat={{ filtro_nps_cat }}{% endif %}{% if welcome %}&welcome=1{% endif %}"
              data-cb-tab="{{ t.key }}"
              class="cb-tab-link inline-flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl text-xs sm:text-sm font-semibold transition-all whitespace-nowrap
                {% if tab_actual == t.key %}
@@ -169,13 +169,17 @@
     <form method="GET" id="filtrosDashboardForm" class="mb-8 animate-fade-up delay-3">
       <input type="hidden" name="tab" value="{{ tab_actual }}">
       <input type="hidden" name="welcome" value="{% if welcome %}1{% endif %}">
+      {% if filtro_fecha_desde %}<input type="hidden" name="fecha_desde" value="{{ filtro_fecha_desde }}">{% endif %}
+      {% if filtro_fecha_hasta %}<input type="hidden" name="fecha_hasta" value="{{ filtro_fecha_hasta }}">{% endif %}
+      {% if filtro_fecha_exacta %}<input type="hidden" name="fecha_exacta" value="{{ filtro_fecha_exacta }}">{% endif %}
+      {% if filtro_nps_cat %}<input type="hidden" name="nps_cat" value="{{ filtro_nps_cat }}">{% endif %}
       <div class="glass-effect rounded-2xl p-5 card-hover">
         <div class="flex items-center gap-2 mb-4">
           <span class="text-2xl">🔍</span>
           <div>
             <p class="font-bold text-slate-800">Filtros globales Dashboard</p>
             <p class="text-xs text-slate-500">
-              Selecciona por Local y Temporalidad.
+              Selecciona por Local y Temporalidad (se aplican por igual a gráficos y listados).
             </p>
           </div>
         </div>
@@ -230,16 +234,17 @@
 
     {# ---------------- FILA SUPERIOR DE 5 TARJETAS KPI ---------------- #}
     <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4 mb-8 animate-fade-up delay-3">
-      {# Tarjeta 1: Número de valoraciones promedio (Izquierda) #}
+      {# Tarjeta 1: Valoraciones Encuestas QR #}
       <div class="glass-effect rounded-2xl p-5 card-hover flex flex-col justify-between text-center">
         <div class="flex items-center justify-between mb-2">
-          <span class="text-xs font-semibold text-slate-500 uppercase tracking-wide">1. Valoraciones</span>
-          <i class="fa fa-comment-dots text-cbblue"></i>
+          <span class="text-xs font-semibold text-slate-500 uppercase tracking-wide">1. Encuestas QR</span>
+          <i class="fa fa-qrcode text-cbblue"></i>
         </div>
+        {% if qr_tiene_datos %}
         <div class="my-2">
-          <div class="text-3xl font-black text-slate-900">{{ kpi_total_respuestas|default:0 }}</div>
+          <div class="text-3xl font-black text-slate-900">{{ kpi_respuestas_rango }}</div>
           <div class="text-xs font-semibold text-cbgreen-600 mt-1">
-            +{{ kpi_respuestas_rango|default:0 }} en periodo
+            en período ({{ kpi_total_respuestas }} histórico)
           </div>
         </div>
         <div class="pt-2.5 mt-1 border-t border-slate-100">
@@ -255,250 +260,323 @@
               <i class="fa fa-minus"></i> 0.0% (0)
             {% endif %}
           </div>
-          <div class="text-[10px] text-slate-400 mt-1 font-medium">vs mes anterior ({{ val_mes_actual|default:0 }} vs {{ val_mes_anterior|default:0 }})</div>
+          <div class="text-[10px] text-slate-400 mt-1 font-medium">30d vs 30d previos ({{ val_mes_actual }} vs {{ val_mes_anterior }})</div>
         </div>
+        {% else %}
+        <div class="my-4 text-sm font-bold text-slate-400">Sin evaluaciones</div>
+        <div class="pt-2.5 mt-1 border-t border-slate-100 text-[11px] text-slate-400">Encuestas QR</div>
+        {% endif %}
       </div>
 
-      {# Tarjeta 2: Número de reseñas (según temporalidad) #}
+      {# Tarjeta 2: Reseñas Google Maps (Separadas de QR) #}
       <div class="glass-effect rounded-2xl p-5 card-hover flex flex-col justify-between text-center">
         <div class="flex items-center justify-between mb-2">
-          <span class="text-xs font-semibold text-slate-500 uppercase tracking-wide">2. Reseñas Google</span>
-          <i class="fa fa-google text-blue-600"></i>
+          <span class="text-xs font-semibold text-slate-500 uppercase tracking-wide">2. Reseñas Google Maps</span>
+          <i class="fa-brands fa-google text-blue-600"></i>
         </div>
+        {% if google_tiene_datos %}
         <div class="my-2">
-          <div class="text-3xl font-black text-slate-900">{{ google_total|default:0 }}</div>
+          <div class="text-3xl font-black text-slate-900">{{ google_total }}</div>
           <div class="text-xs font-semibold text-blue-600 mt-1">
-            +{{ google_rango|default:0 }} en temporalidad
-          </div>
-        </div>
-        <div class="pt-2.5 mt-1 border-t border-slate-100">
-          <div class="inline-flex items-center justify-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold
-            {% if var_resenas_diff > 0 %}bg-emerald-50 text-emerald-700 border border-emerald-200
-            {% elif var_resenas_diff < 0 %}bg-rose-50 text-rose-700 border border-rose-200
-            {% else %}bg-slate-100 text-slate-600 border border-slate-200{% endif %}">
-            {% if var_resenas_diff > 0 %}
-              <i class="fa fa-arrow-trend-up"></i> +{{ var_resenas_pct|floatformat:1 }}% (+{{ var_resenas_diff }})
-            {% elif var_resenas_diff < 0 %}
-              <i class="fa fa-arrow-trend-down"></i> {{ var_resenas_pct|floatformat:1 }}% ({{ var_resenas_diff }})
+            {% if google_es_muestra_parcial %}
+              {{ google_importadas_total }} sincronizadas vía API
             {% else %}
-              <i class="fa fa-minus"></i> 0.0% (0)
+              {{ google_rango }} en período seleccionado
             {% endif %}
           </div>
-          <div class="text-[10px] text-slate-400 mt-1 font-medium">vs mes anterior ({{ res_mes_actual|default:0 }} vs {{ res_mes_anterior|default:0 }})</div>
         </div>
+        <div class="pt-2.5 mt-1 border-t border-slate-100 text-[11px] text-slate-500">
+          Fuente: Google Maps (separado de QR)
+        </div>
+        {% else %}
+        <div class="my-4 text-sm font-bold text-slate-400">Sin evaluaciones</div>
+        <div class="pt-2.5 mt-1 border-t border-slate-100 text-[11px] text-slate-400">Google Maps</div>
+        {% endif %}
       </div>
 
-      {# Tarjeta 3: Rating promedio Google (Valoraciones) #}
+      {# Tarjeta 3: Rating promedio Google Maps (Separado de QR) #}
       <div class="glass-effect rounded-2xl p-5 card-hover flex flex-col justify-between text-center">
         <div class="flex items-center justify-between mb-2">
-          <span class="text-xs font-semibold text-slate-500 uppercase tracking-wide">3. Rating Google</span>
+          <span class="text-xs font-semibold text-slate-500 uppercase tracking-wide">3. Rating Google Maps</span>
           <i class="fa fa-star text-amber-500"></i>
         </div>
+        {% if google_rating_promedio is not None %}
         <div class="my-2">
           <div class="text-3xl font-black text-slate-900">
-            <span class="text-amber-500">{{ google_rating_promedio|default:"0.0" }}</span>
+            <span class="text-amber-500">{{ google_rating_promedio }}</span>
             <span class="text-base font-medium text-slate-400">/ 5.0</span>
           </div>
           <div class="text-amber-500 text-sm mt-0.5">{{ google_estrellas }}</div>
         </div>
-        <div class="pt-2.5 mt-1 border-t border-slate-100 text-[11px] text-slate-400">Calificación en Google</div>
+        <div class="pt-2.5 mt-1 border-t border-slate-100 text-[11px] text-slate-500">Calificación oficial Google Maps</div>
+        {% else %}
+        <div class="my-4 text-sm font-bold text-slate-400">Sin evaluaciones</div>
+        <div class="pt-2.5 mt-1 border-t border-slate-100 text-[11px] text-slate-400">Google Maps</div>
+        {% endif %}
       </div>
 
-      {# Tarjeta 4: NPS Score (Calculado) #}
+      {# Tarjeta 4: NPS Score (Solo Encuestas QR) #}
       <div class="glass-effect rounded-2xl p-5 card-hover flex flex-col justify-between text-center border border-indigo-100">
         <div class="flex items-center justify-between mb-2">
-          <span class="text-xs font-semibold text-slate-500 uppercase tracking-wide">4. NPS Score</span>
+          <span class="text-xs font-semibold text-slate-500 uppercase tracking-wide">4. NPS Score (QR)</span>
+          {% if kpi_nps_score is not None %}
           <span class="text-[10px] font-bold px-2 py-0.5 rounded-full
             {% if kpi_nps_score >= 50 %}bg-cbgreen-100 text-cbgreen-700{% elif kpi_nps_score >= 0 %}bg-amber-100 text-amber-700{% else %}bg-rose-100 text-rose-700{% endif %}">
-            {{ nps_badge|default:'-' }}
+            {{ nps_badge }}
           </span>
+          {% endif %}
         </div>
+        {% if kpi_nps_score is not None %}
         <div class="my-2">
           <div class="text-3xl font-black {% if kpi_nps_score >= 50 %}text-cbgreen-700{% elif kpi_nps_score >= 0 %}text-amber-600{% else %}text-rose-600{% endif %}">
-            {% if kpi_nps_score >= 0 %}+{% endif %}{{ kpi_nps_score|default:0 }}
+            {% if kpi_nps_score >= 0 %}+{% endif %}{{ kpi_nps_score }}
           </div>
-          <div class="text-[11px] text-slate-500 mt-1">Promedio: <b>{{ kpi_nps_promedio|default:"0.0" }}</b> / 10</div>
+          <div class="text-[11px] text-slate-500 mt-1">Promedio: <b>{{ kpi_nps_promedio|floatformat:1 }}</b> / 10</div>
         </div>
-        <div class="pt-2.5 mt-1 border-t border-slate-100">
-          <div class="inline-flex items-center justify-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold
-            {% if var_nps_diff > 0 %}bg-emerald-50 text-emerald-700 border border-emerald-200
-            {% elif var_nps_diff < 0 %}bg-rose-50 text-rose-700 border border-rose-200
-            {% else %}bg-slate-100 text-slate-600 border border-slate-200{% endif %}">
-            {% if var_nps_diff > 0 %}
-              <i class="fa fa-arrow-trend-up"></i> +{{ var_nps_diff }} pts (+{{ var_nps_pct|floatformat:1 }}%)
-            {% elif var_nps_diff < 0 %}
-              <i class="fa fa-arrow-trend-down"></i> {{ var_nps_diff }} pts ({{ var_nps_pct|floatformat:1 }}%)
-            {% else %}
-              <i class="fa fa-minus"></i> 0 pts (0.0%)
-            {% endif %}
-          </div>
-          <div class="text-[10px] text-slate-400 mt-1 font-medium">vs mes anterior ({% if nps_mes_actual >= 0 %}+{% endif %}{{ nps_mes_actual|default:0 }} vs {% if nps_mes_anterior >= 0 %}+{% endif %}{{ nps_mes_anterior|default:0 }})</div>
+        <div class="pt-2.5 mt-1 border-t border-slate-100 text-[11px] text-slate-500">
+          {% if nps_mes_actual is not None and nps_mes_anterior is not None %}
+            {% if var_nps_diff > 0 %}+{{ var_nps_diff }}{% else %}{{ var_nps_diff }}{% endif %} pts vs 30d previos
+          {% else %}
+            {{ kpi_respuestas_rango }} respuestas QR evaluadas
+          {% endif %}
         </div>
+        {% else %}
+        <div class="my-4 text-sm font-bold text-slate-400">Sin evaluaciones</div>
+        <div class="pt-2.5 mt-1 border-t border-slate-100 text-[11px] text-slate-400">Encuestas QR</div>
+        {% endif %}
       </div>
 
-      {# Tarjeta 5: Porcentaje CSAT (Derecha) #}
+      {# Tarjeta 5: Porcentaje CSAT (Solo Encuestas QR) #}
       <div class="glass-effect rounded-2xl p-5 card-hover flex flex-col justify-between text-center">
         <div class="flex items-center justify-between mb-2">
-          <span class="text-xs font-semibold text-slate-500 uppercase tracking-wide">5. CSAT %</span>
+          <span class="text-xs font-semibold text-slate-500 uppercase tracking-wide">5. CSAT % (QR)</span>
           <i class="fa fa-face-laugh-beam text-cbgreen"></i>
         </div>
+        {% if kpi_csat_felices_pct_exact is not None %}
         <div class="my-2">
-          <div class="text-3xl font-black text-cbgreen-700">{{ kpi_csat_felices_pct|default:0 }}%</div>
-          <div class="text-xs font-semibold text-cbgreen-600 mt-1">Clientes Felices</div>
+          <div class="text-3xl font-black text-cbgreen-700">{{ kpi_csat_felices_pct_exact|floatformat:1 }}%</div>
+          <div class="text-xs font-semibold text-slate-600 mt-1">Promedio: <b>{{ kpi_csat_promedio_10|floatformat:1 }}</b> / 10</div>
         </div>
-        <div class="pt-2.5 mt-1 border-t border-slate-100 text-[11px] text-slate-400">Satisfacción del Cliente</div>
+        <div class="pt-2.5 mt-1 border-t border-slate-100 text-[11px] text-slate-500">Satisfacción Encuestas QR</div>
+        {% else %}
+        <div class="my-4 text-sm font-bold text-slate-400">Sin evaluaciones</div>
+        <div class="pt-2.5 mt-1 border-t border-slate-100 text-[11px] text-slate-400">Encuestas QR</div>
+        {% endif %}
       </div>
     </div>
 
     {# ---------------- SEGUNDA FILA: GRID EN 4 SECCIONES ---------------- #}
     <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 mb-10 animate-fade-up delay-4">
 
-      {# Sección 1: Últimas reseñas escritas (Col. 5) #}
-      <div class="lg:col-span-5 glass-effect rounded-2xl p-6 relative overflow-hidden flex flex-col justify-between">
+      {# Sección 1: Últimas evaluaciones QR (Col. 4) #}
+      <div class="lg:col-span-4 glass-effect rounded-2xl p-6 relative overflow-hidden flex flex-col justify-between">
         <div class="flex items-center justify-between mb-4">
           <h3 class="font-extrabold text-slate-800 text-base flex items-center gap-2">
-            <i class="fa fa-clock-rotate-left text-cbblue"></i> Últimas reseñas escritas
+            <i class="fa fa-qrcode text-cbblue"></i> Últimas evaluaciones QR
           </h3>
-          <span class="text-xs text-slate-400">Feedback reciente</span>
+          <span class="text-xs font-semibold text-cbblue bg-cbblue-50 px-2 py-0.5 rounded-full">Encuesta QR</span>
         </div>
         <div class="space-y-3 max-h-[440px] overflow-y-auto pr-1">
           {% for r in ultimas_respuestas %}
-          <div class="p-3.5 rounded-xl bg-white border border-slate-100 shadow-sm text-xs">
-            <div class="flex items-center justify-between mb-1.5 flex-wrap gap-1">
-              <div class="flex items-center gap-1.5">
+          <div class="p-3.5 rounded-xl bg-white border border-slate-100 shadow-sm text-xs space-y-1.5">
+            <div class="flex items-center justify-between flex-wrap gap-1">
+              <div class="flex items-center gap-1.5 flex-wrap">
+                {% if r.qr_info.nps_puntaje is not None %}
                 <span class="px-2 py-0.5 rounded-full font-bold
-                  {% if r.nps_categoria == 'Promotor' %}bg-cbgreen-100 text-cbgreen-700{% elif r.nps_categoria == 'Detractor' %}bg-rose-100 text-rose-700{% else %}bg-amber-100 text-amber-700{% endif %}">
-                  {{ r.nps_categoria }} NPS {{ r.nps_puntaje|default:"-" }}/10
+                  {% if r.qr_info.nps_categoria == 'Promotor' %}bg-cbgreen-100 text-cbgreen-700{% elif r.qr_info.nps_categoria == 'Detractor' %}bg-rose-100 text-rose-700{% else %}bg-amber-100 text-amber-700{% endif %}">
+                  {{ r.qr_info.nps_categoria }} · NPS {{ r.qr_info.nps_puntaje }}/10
                 </span>
-                <span class="text-slate-500 font-medium">
-                  <i class="fa fa-location-dot mr-0.5 text-cbblue"></i>{{ r.local.nombre|default:"Local" }}
+                {% endif %}
+                {% if r.qr_info.csat_tiene_valor %}
+                <span class="px-2 py-0.5 rounded-full font-bold bg-amber-50 text-amber-800 border border-amber-200">
+                  CSAT {{ r.qr_info.csat_puntaje_efectivo }}/10
                 </span>
+                {% endif %}
+                {% if r.qr_info.tiene_motivo %}
+                <span class="px-2 py-0.5 rounded-full font-bold bg-purple-50 text-purple-700 border border-purple-200">
+                  {{ r.qr_info.motivo_label }}
+                </span>
+                {% endif %}
               </div>
-              <span class="text-[10px] text-slate-400 font-medium">{{ r.fecha_respuesta|date:"d/m/Y H:i" }}</span>
+              <span class="text-[11px] text-slate-400 font-medium">{{ r.fecha_respuesta|date:"d/m/Y H:i" }}</span>
             </div>
-            <p class="text-slate-700 line-clamp-2 leading-relaxed">
-              {% if r.comentario %}{{ r.comentario }}{% else %}<span class="text-slate-400 italic">Sin comentario escrito por el cliente.</span>{% endif %}
+            <div class="text-[11px] text-slate-500 font-semibold">
+              <i class="fa fa-location-dot mr-0.5 text-cbblue"></i>{{ r.local.nombre|default:"Local" }}
+              · {% if r.qr_info.es_cliente_anonimo %}Anónimo{% else %}{{ r.qr_info.nombre_cliente }}{% endif %}
+            </div>
+            <p class="text-slate-700 leading-relaxed">
+              {% if r.comentario %}{{ r.comentario }}{% else %}<span class="text-slate-400 italic">Sin comentario escrito.</span>{% endif %}
             </p>
           </div>
           {% empty %}
-          <div class="text-center py-10 text-slate-400 italic text-sm">No hay reseñas o evaluaciones registradas aún.</div>
+          <div class="text-center py-10 text-slate-400 font-semibold text-base">Sin evaluaciones</div>
           {% endfor %}
         </div>
       </div>
 
-      {# Sección 2: Valoraciones basadas en vista de estrellas (Col. 3) #}
+      {# Sección 2: Valoraciones Google Maps (Col. 3 - 100% separadas de QR) #}
       <div class="lg:col-span-3 glass-effect rounded-2xl p-6 flex flex-col justify-between">
         <div>
-          <div class="flex items-center justify-between mb-4">
-            <h3 class="font-extrabold text-slate-800 text-sm flex items-center gap-2">
-              <i class="fa fa-star text-amber-500"></i> Reseñas en Estrellas
+          <div class="flex items-center justify-between mb-4 gap-2">
+            <h3 class="font-extrabold text-slate-800 text-base flex items-center gap-2">
+              <i class="fa-brands fa-google text-amber-500"></i> Google Maps
             </h3>
+            <span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200">Separado de QR</span>
           </div>
-          <div class="text-center mb-4">
-            <div class="text-amber-500 text-2xl font-bold mb-1">{{ google_estrellas }}</div>
-            <div class="text-xs text-slate-500">Basado en {{ google_total|default:0 }} reseñas Google</div>
-          </div>
-          <div class="space-y-2 text-xs">
-            {% for row in google_rating_rows %}
-            <div class="flex items-center gap-2">
-              <span class="w-12 text-amber-500 font-bold text-[11px] shrink-0">{{ row.estrellas }}</span>
-              <div class="flex-1 bg-slate-100 h-2.5 rounded-full overflow-hidden">
-                <div class="bg-amber-500 h-full rounded-full" style="width: {{ row.pct }}%"></div>
-              </div>
-              <span class="w-6 text-right font-bold text-slate-600 text-[11px] shrink-0">{{ row.count }}</span>
+          {% if google_api_error and not google_tiene_datos %}
+            <div class="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold">
+              <i class="fa fa-circle-exclamation mr-1"></i> {{ google_api_error }}
             </div>
-            {% endfor %}
-          </div>
+          {% elif not google_tiene_datos %}
+            <div class="text-center py-10 text-slate-400 font-semibold text-base">Sin evaluaciones</div>
+          {% else %}
+            <div class="text-center mb-4">
+              {% if google_rating_promedio is not None %}
+                <div class="text-3xl font-black text-slate-900">{{ google_rating_promedio }} <span class="text-sm text-slate-400">/ 5.0</span></div>
+                <div class="text-amber-500 text-xl font-bold my-1">{{ google_estrellas }}</div>
+              {% endif %}
+              <div class="text-xs text-slate-500">
+                {% if google_total_oficial %}
+                  Total oficial en Google Maps: <b>{{ google_total_oficial }}</b> opiniones
+                {% else %}
+                  <b>{{ google_importadas_total }}</b> reseñas sincronizadas
+                {% endif %}
+              </div>
+            </div>
+            {% if google_es_muestra_parcial %}
+              <div class="p-3 rounded-xl bg-amber-50/80 border border-amber-200 text-amber-900 text-xs leading-relaxed">
+                <b>Muestra parcial de la API:</b> Google entrega {{ google_importadas_total }} reseñas recientes{% if google_total_oficial %} de {{ google_total_oficial }}{% endif %}. No se extrapolan porcentajes por estrella sobre el total.
+              </div>
+            {% else %}
+              <div class="space-y-2.5">
+                {% for row in google_rating_rows %}
+                {% if row.count > 0 %}
+                <div class="space-y-1">
+                  <div class="flex items-center justify-between text-base font-bold text-slate-800">
+                    <span class="text-amber-500">{{ row.stars }} ★</span>
+                    <span>{{ row.count }} ({{ row.pct }}%)</span>
+                  </div>
+                  <div class="w-full bg-slate-100 h-2.5 rounded-full overflow-hidden">
+                    <div class="bg-amber-500 h-full rounded-full" style="width: {{ row.pct }}%"></div>
+                  </div>
+                </div>
+                {% endif %}
+                {% endfor %}
+              </div>
+            {% endif %}
+          {% endif %}
         </div>
       </div>
 
-      {# Sección 3: Distribución del NPS (Col. 2) #}
+      {# Sección 3: Distribución del NPS QR (Col. 2.5 -> Col 2/3) #}
       <div class="lg:col-span-2 glass-effect rounded-2xl p-6 flex flex-col justify-between">
         <div>
           <div class="flex items-center justify-between mb-4">
-            <h3 class="font-extrabold text-slate-800 text-sm uppercase tracking-wide flex items-center gap-2">
+            <h3 class="font-extrabold text-slate-800 text-base flex items-center gap-2">
               <i class="fa fa-users text-cbblue"></i> Distribución NPS
             </h3>
           </div>
-          <div class="flex gap-1.5 h-5 rounded-lg overflow-hidden mb-6">
-            <div class="bg-cbgreen" style="width:{% if kpi_total_respuestas %}{% widthratio kpi_promotores kpi_total_respuestas 100 %}{% else %}0{% endif %}%"></div>
-            <div class="bg-amber-500" style="width:{% if kpi_total_respuestas %}{% widthratio kpi_pasivos kpi_total_respuestas 100 %}{% else %}0{% endif %}%"></div>
-            <div class="bg-rose-500" style="width:{% if kpi_total_respuestas %}{% widthratio kpi_detractores kpi_total_respuestas 100 %}{% else %}0{% endif %}%"></div>
+          {% if qr_tiene_datos and kpi_nps_score is not None %}
+          <div class="flex gap-1 h-5 rounded-lg overflow-hidden mb-5 bg-slate-100">
+            {% if kpi_promotores > 0 %}<div class="bg-cbgreen" style="width:{{ kpi_promotores_pct }}%"></div>{% endif %}
+            {% if kpi_pasivos > 0 %}<div class="bg-amber-500" style="width:{{ kpi_pasivos_pct }}%"></div>{% endif %}
+            {% if kpi_detractores > 0 %}<div class="bg-rose-500" style="width:{{ kpi_detractores_pct }}%"></div>{% endif %}
           </div>
-          <div class="space-y-2 text-xs font-semibold">
-            <div class="flex justify-between items-center bg-cbgreen-50 p-2 rounded-lg text-cbgreen-700">
-              <span>Promotores (9-10)</span>
-              <b class="text-sm">{{ kpi_promotores|default:0 }}</b>
+          <div class="space-y-2.5">
+            {% if kpi_promotores > 0 %}
+            <div class="bg-cbgreen-50 p-2.5 rounded-xl text-cbgreen-800">
+              <div class="text-base font-bold leading-snug break-words">Promotores</div>
+              <div class="text-sm font-black mt-0.5">{{ kpi_promotores }} ({{ kpi_promotores_pct }}%)</div>
             </div>
-            <div class="flex justify-between items-center bg-amber-50 p-2 rounded-lg text-amber-700">
-              <span>Pasivos (7-8)</span>
-              <b class="text-sm">{{ kpi_pasivos|default:0 }}</b>
+            {% endif %}
+            {% if kpi_pasivos > 0 %}
+            <div class="bg-amber-50 p-2.5 rounded-xl text-amber-800">
+              <div class="text-base font-bold leading-snug break-words">Pasivos</div>
+              <div class="text-sm font-black mt-0.5">{{ kpi_pasivos }} ({{ kpi_pasivos_pct }}%)</div>
             </div>
-            <div class="flex justify-between items-center bg-rose-50 p-2 rounded-lg text-rose-700">
-              <span>Detractores (0-6)</span>
-              <b class="text-sm">{{ kpi_detractores|default:0 }}</b>
+            {% endif %}
+            {% if kpi_detractores > 0 %}
+            <div class="bg-rose-50 p-2.5 rounded-xl text-rose-800">
+              <div class="text-base font-bold leading-snug break-words">Detractores</div>
+              <div class="text-sm font-black mt-0.5">{{ kpi_detractores }} ({{ kpi_detractores_pct }}%)</div>
             </div>
+            {% endif %}
           </div>
+          {% else %}
+          <div class="text-center py-10 text-slate-400 font-semibold text-base">Sin evaluaciones</div>
+          {% endif %}
         </div>
       </div>
 
-      {# Sección 4: Gráfico / Distribución CSAT (Col. 2) #}
-      <div class="lg:col-span-2 glass-effect rounded-2xl p-6 flex flex-col justify-between">
+      {# Sección 4: Gráfico / Distribución CSAT QR (Col. 3) #}
+      <div class="lg:col-span-3 glass-effect rounded-2xl p-6 flex flex-col justify-between">
         <div>
           <div class="flex items-center justify-between mb-4">
-            <h3 class="font-extrabold text-slate-800 text-sm flex items-center gap-2">
+            <h3 class="font-extrabold text-slate-800 text-base flex items-center gap-2">
               <i class="fa fa-face-smile text-cbgreen"></i> Gráfico CSAT
             </h3>
           </div>
-          <div class="space-y-3 text-xs">
-            {% with total=kpi_csat_total|default:1 %}
+          {% if kpi_csat_total > 0 %}
+          <div class="space-y-3">
+            {% if kpi_muy_feliz > 0 %}
             <div>
-              <div class="flex justify-between text-[11px] mb-1 font-semibold text-slate-700">
-                <span>😍 Muy feliz</span>
-                <b>{{ kpi_muy_feliz|default:0 }}</b>
+              <div class="flex flex-wrap items-baseline justify-between gap-1 mb-1">
+                <span class="text-base font-bold text-slate-800 leading-snug">😍 Muy feliz (9-10)</span>
+                <b class="text-sm text-slate-700">{{ kpi_muy_feliz }} ({{ kpi_muy_feliz_pct }}%)</b>
               </div>
               <div class="h-3 bg-slate-100 rounded-full overflow-hidden">
-                <div class="h-full bg-cbgreen" style="width: {% widthratio kpi_muy_feliz|default:0 total 100 %}%"></div>
+                <div class="h-full bg-cbgreen rounded-full" style="width: {{ kpi_muy_feliz_pct }}%"></div>
               </div>
             </div>
+            {% endif %}
+            {% if kpi_feliz > 0 %}
             <div>
-              <div class="flex justify-between text-[11px] mb-1 font-semibold text-slate-700">
-                <span>😊 Feliz</span>
-                <b>{{ kpi_feliz|default:0 }}</b>
+              <div class="flex flex-wrap items-baseline justify-between gap-1 mb-1">
+                <span class="text-base font-bold text-slate-800 leading-snug">😊 Feliz (7-8)</span>
+                <b class="text-sm text-slate-700">{{ kpi_feliz }} ({{ kpi_feliz_pct }}%)</b>
               </div>
               <div class="h-3 bg-slate-100 rounded-full overflow-hidden">
-                <div class="h-full bg-teal-500" style="width: {% widthratio kpi_feliz|default:0 total 100 %}%"></div>
+                <div class="h-full bg-teal-500 rounded-full" style="width: {{ kpi_feliz_pct }}%"></div>
               </div>
             </div>
+            {% endif %}
+            {% if kpi_neutral > 0 %}
             <div>
-              <div class="flex justify-between text-[11px] mb-1 font-semibold text-slate-700">
-                <span>😐 Neutral</span>
-                <b>{{ kpi_neutral|default:0 }}</b>
+              <div class="flex flex-wrap items-baseline justify-between gap-1 mb-1">
+                <span class="text-base font-bold text-slate-800 leading-snug">😐 Neutral (5-6)</span>
+                <b class="text-sm text-slate-700">{{ kpi_neutral }} ({{ kpi_neutral_pct }}%)</b>
               </div>
               <div class="h-3 bg-slate-100 rounded-full overflow-hidden">
-                <div class="h-full bg-amber-400" style="width: {% widthratio kpi_neutral|default:0 total 100 %}%"></div>
+                <div class="h-full bg-amber-400 rounded-full" style="width: {{ kpi_neutral_pct }}%"></div>
               </div>
             </div>
+            {% endif %}
+            {% if kpi_insatisfecho > 0 %}
             <div>
-              <div class="flex justify-between text-[11px] mb-1 font-semibold text-slate-700">
-                <span>😞 Insatisfecho</span>
-                <b>{{ kpi_insatisfecho|default:0 }}</b>
+              <div class="flex flex-wrap items-baseline justify-between gap-1 mb-1">
+                <span class="text-base font-bold text-slate-800 leading-snug">😞 Insatisfecho (3-4)</span>
+                <b class="text-sm text-slate-700">{{ kpi_insatisfecho }} ({{ kpi_insatisfecho_pct }}%)</b>
               </div>
               <div class="h-3 bg-slate-100 rounded-full overflow-hidden">
-                <div class="h-full bg-orange-400" style="width: {% widthratio kpi_insatisfecho|default:0 total 100 %}%"></div>
+                <div class="h-full bg-orange-400 rounded-full" style="width: {{ kpi_insatisfecho_pct }}%"></div>
               </div>
             </div>
+            {% endif %}
+            {% if kpi_muy_insatisfecho > 0 %}
             <div>
-              <div class="flex justify-between text-[11px] mb-1 font-semibold text-slate-700">
-                <span>😡 Muy insatisfecho</span>
-                <b>{{ kpi_muy_insatisfecho|default:0 }}</b>
+              <div class="flex flex-wrap items-baseline justify-between gap-1 mb-1">
+                <span class="text-base font-bold text-slate-800 leading-snug">😡 Muy insatisfecho (0-2)</span>
+                <b class="text-sm text-slate-700">{{ kpi_muy_insatisfecho }} ({{ kpi_muy_insatisfecho_pct }}%)</b>
               </div>
               <div class="h-3 bg-slate-100 rounded-full overflow-hidden">
-                <div class="h-full bg-rose-500" style="width: {% widthratio kpi_muy_insatisfecho|default:0 total 100 %}%"></div>
+                <div class="h-full bg-rose-500 rounded-full" style="width: {{ kpi_muy_insatisfecho_pct }}%"></div>
               </div>
             </div>
-            {% endwith %}
+            {% endif %}
           </div>
+          {% else %}
+          <div class="text-center py-10 text-slate-400 font-semibold text-base">Sin evaluaciones</div>
+          {% endif %}
         </div>
       </div>
 
@@ -653,99 +731,82 @@
             </div>
             <span class="text-[10px] font-bold text-slate-400">Rango Actual: {{ temporalidad_label }}</span>
           </div>
-          <div class="grid grid-cols-3 gap-3 text-center">
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 text-center">
             <div class="p-3 rounded-2xl bg-slate-50 border border-slate-100">
               <div class="text-[10px] font-extrabold uppercase text-slate-500">Total Respuestas</div>
-              <div class="text-2xl font-black text-slate-900 my-0.5">{{ kpi_respuestas_rango|default:0 }}</div>
-              <div class="text-[9px] text-slate-400 font-medium">Captadas vía QR</div>
+              {% if qr_tiene_datos %}
+                <div class="text-2xl font-black text-slate-900 my-0.5">{{ kpi_respuestas_rango }}</div>
+                <div class="text-[10px] text-slate-500 font-medium">Captadas vía QR</div>
+              {% else %}
+                <div class="text-sm font-bold text-slate-400 my-2">Sin evaluaciones</div>
+              {% endif %}
             </div>
             <div class="p-3 rounded-2xl bg-blue-50/70 border border-blue-100">
               <div class="text-[10px] font-extrabold uppercase text-blue-800">NPS Score</div>
-              <div class="text-2xl font-black text-blue-600 my-0.5">
-                {% if kpi_nps_score >= 0 %}+{% endif %}{{ kpi_nps_score|default:0 }}
-              </div>
-              <span class="text-[9px] font-bold px-1.5 py-0.5 rounded-md bg-blue-100/80 text-blue-700">{{ nps_badge|default:'General' }}</span>
+              {% if kpi_nps_score is not None %}
+                <div class="text-2xl font-black text-blue-600 my-0.5">
+                  {% if kpi_nps_score >= 0 %}+{% endif %}{{ kpi_nps_score }}
+                </div>
+                <span class="text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-blue-100/80 text-blue-700">{{ nps_badge }} · Prom {{ kpi_nps_promedio|floatformat:1 }}/10</span>
+              {% else %}
+                <div class="text-sm font-bold text-slate-400 my-2">Sin evaluaciones</div>
+              {% endif %}
             </div>
             <div class="p-3 rounded-2xl bg-emerald-50/70 border border-emerald-100">
-              <div class="text-[10px] font-extrabold uppercase text-emerald-800">% CSAT Felices</div>
-              <div class="text-2xl font-black text-emerald-600 my-0.5">{{ kpi_csat_felices_pct|default:0 }}%</div>
-              <div class="text-[9px] text-emerald-600 font-bold">Satisfacción</div>
+              <div class="text-[10px] font-extrabold uppercase text-emerald-800">% CSAT Satisfechos</div>
+              {% if kpi_csat_felices_pct_exact is not None %}
+                <div class="text-2xl font-black text-emerald-600 my-0.5">{{ kpi_csat_felices_pct_exact|floatformat:1 }}%</div>
+                <div class="text-[10px] text-emerald-700 font-bold">Promedio {{ kpi_csat_promedio_10|floatformat:1 }}/10</div>
+              {% else %}
+                <div class="text-sm font-bold text-slate-400 my-2">Sin evaluaciones</div>
+              {% endif %}
             </div>
           </div>
 
-          {# MÉTRICAS CLAVE POR MOTIVO DE EVALUACIÓN (4 CASILLAS) + DIMENSIONES DEL RUBRO #}
+          {# MÉTRICAS CLAVE POR MOTIVO DE EVALUACIÓN (SOLO LO EVALUADO · ETIQUETAS >= 16PX) #}
           <div class="mt-4 pt-4 border-t border-slate-100">
-            <div class="text-[11px] font-extrabold uppercase tracking-wider text-slate-500 mb-2.5 flex items-center justify-between">
+            <div class="text-xs font-extrabold uppercase tracking-wider text-slate-500 mb-3 flex flex-wrap items-center justify-between gap-2">
               <span><i class="fa fa-pie-chart text-cbblue mr-1"></i>Motivos Principales de Evaluación</span>
-              <span class="text-[10px] font-normal text-slate-400">Mapeados a {{ qr_rubro_nombre|default:"tu rubro" }}</span>
+              <span class="text-[11px] font-normal text-slate-400">Seleccionados directamente en la encuesta QR</span>
             </div>
-            <div class="grid grid-cols-2 md:grid-cols-4 gap-2">
+            {% if metricas_motivos %}
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
               {% for m in metricas_motivos %}
-              <div class="p-2.5 rounded-xl border border-slate-100 bg-white shadow-2xs text-center flex flex-col justify-between">
-                <div>
-                  <div class="flex items-center justify-center gap-1.5 mb-0.5 text-slate-700">
-                    <i class="fa {{ m.icon }} text-xs text-{{ m.color }}-600"></i>
-                    <span class="text-[10px] font-bold truncate">{{ m.label }}</span>
+              <div class="p-4 rounded-2xl border border-slate-200/80 bg-white shadow-2xs flex flex-col justify-between gap-2">
+                <div class="flex items-start justify-between gap-2">
+                  <div class="flex items-start gap-2 min-w-0">
+                    <i class="fa {{ m.icon }} text-base text-{{ m.color }}-600 mt-1 shrink-0"></i>
+                    <span class="text-base font-extrabold text-slate-900 leading-snug break-words">{{ m.label }}</span>
                   </div>
-                  <div class="text-[9px] text-slate-400 font-semibold truncate mb-1" title="{{ m.dimension_rubro }}">
-                    → {{ m.dimension_rubro }}
-                  </div>
+                  <span class="text-base font-black text-slate-900 shrink-0">{{ m.count }} <span class="text-xs font-bold text-slate-500">({{ m.pct }}%)</span></span>
                 </div>
                 <div>
-                  <div class="text-base font-black text-slate-900">{{ m.count }} <span class="text-[10px] font-bold text-slate-400">({{ m.pct }}%)</span></div>
-                  <div class="flex items-center justify-center gap-1.5 text-[9px] font-bold mt-0.5">
-                    <span class="text-emerald-600" title="Evaluaciones positivas">+{{ m.pos }}</span>
-                    <span class="text-slate-300">·</span>
-                    <span class="text-rose-600" title="Evaluaciones negativas">-{{ m.neg }}</span>
+                  <div class="flex flex-wrap items-center justify-between gap-2 text-xs font-bold mt-1">
+                    <span class="text-emerald-700" title="CSAT Satisfactorio (7-10)">+{{ m.pos }} satisf. ({{ m.pct_satisfactorio }}%)</span>
+                    {% if m.neu > 0 %}<span class="text-amber-700">{{ m.neu }} neutr. ({{ m.pct_pasivos }}%)</span>{% endif %}
+                    <span class="text-rose-700" title="CSAT Insatisfecho (0-4)">-{{ m.neg }} insat. ({{ m.pct_insatisfechos }}%)</span>
                   </div>
-                  <div class="w-full bg-slate-100 rounded-full h-1 mt-1.5 overflow-hidden">
-                    <div class="bg-{{ m.color }}-500 h-1 rounded-full" style="width: {{ m.pct }}%;"></div>
+                  <div class="w-full bg-slate-100 rounded-full h-2 mt-2 overflow-hidden">
+                    <div class="bg-{{ m.color }}-500 h-2 rounded-full" style="width: {{ m.pct }}%;"></div>
                   </div>
+                  {% if m.csat_promedio_10 is not None %}
+                  <div class="text-[11px] text-slate-500 font-semibold mt-1.5">
+                    CSAT prom.: <b>{{ m.csat_promedio_10|floatformat:1 }}/10</b>{% if m.nps_promedio_10 is not None %} · NPS prom.: <b>{{ m.nps_promedio_10|floatformat:1 }}/10</b>{% endif %}
+                  </div>
+                  {% endif %}
                 </div>
               </div>
               {% endfor %}
             </div>
-
-            {% if qr_dimensiones_rubro %}
-            <div class="mt-4 pt-3.5 border-t border-slate-100">
-              <div class="text-[11px] font-extrabold uppercase tracking-wider text-slate-500 mb-2.5 flex items-center justify-between">
-                <span><i class="fa fa-layer-group text-emerald-600 mr-1"></i>Categorías del Rubro ({{ qr_rubro_nombre|default:"General" }})</span>
-                <span class="text-[10px] font-normal text-slate-400">Casillas QR + comentarios + preguntas extra</span>
-              </div>
-              <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                {% for d in qr_dimensiones_rubro %}
-                <div class="p-2.5 rounded-xl border border-slate-100 bg-slate-50/70 flex flex-col justify-between gap-1.5">
-                  <div class="flex items-center justify-between gap-2">
-                    <span class="text-[11px] font-extrabold text-slate-800 truncate">
-                      <i class="fa {{ d.icono }} text-cbblue mr-1"></i>{{ d.nombre_rubro }}
-                    </span>
-                    <span class="text-[10px] font-black text-slate-700 whitespace-nowrap">{{ d.total }} menc.</span>
-                  </div>
-                  <div class="flex items-center justify-between text-[10px] font-bold">
-                    <span class="text-emerald-700">👍 {{ d.pos }} ({{ d.pct_pos }}%)</span>
-                    <span class="text-amber-600">😐 {{ d.neu }}</span>
-                    <span class="text-rose-600">👎 {{ d.neg }} ({{ d.pct_neg }}%)</span>
-                  </div>
-                  <div class="w-full bg-slate-200/70 rounded-full h-1.5 overflow-hidden flex">
-                    <div class="bg-emerald-500 h-1.5" style="width: {{ d.pct_pos }}%;"></div>
-                    <div class="bg-rose-500 h-1.5" style="width: {{ d.pct_neg }}%;"></div>
-                  </div>
-                  {% if d.top_atributos %}
-                  <div class="flex flex-wrap gap-1 pt-0.5">
-                    {% for attr in d.top_atributos %}
-                    <span class="text-[9px] font-semibold px-1.5 py-0.5 rounded bg-white text-slate-600 border border-slate-200/80">{{ attr }}</span>
-                    {% endfor %}
-                  </div>
-                  {% endif %}
-                </div>
-                {% endfor %}
-              </div>
+            {% else %}
+            <div class="p-6 rounded-2xl bg-slate-50 border border-dashed border-slate-200 text-center text-slate-400 font-semibold text-base">
+              Sin evaluaciones
             </div>
             {% endif %}
           </div>
         </div>
 
-        {# LISTADO DE RESPUESTAS DE FORMULARIOS QR #}
+        {# LISTADO DE RESPUESTAS DE FORMULARIOS QR (MISMA FUENTE Y CLASIFICACIÓN CANÓNICA) #}
         <div class="glass-effect rounded-3xl p-6 border border-slate-100 shadow-sm space-y-4">
           <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-100">
             <div>
@@ -753,10 +814,10 @@
                 <i class="fa fa-list-check"></i> Registro en Vivo
               </div>
               <h3 class="font-black text-slate-900 text-lg leading-tight">Respuestas de Formularios QR</h3>
-              <p class="text-xs text-slate-500">Opiniones recibidas directamente a través del escaneo de códigos QR</p>
+              <p class="text-xs text-slate-500">Clasificación idéntica al resumen superior según lo marcado por cada cliente</p>
             </div>
-            <div class="flex items-center gap-2">
-              <a href="{% url 'pages:exportar_matriz_qr_excel' %}?local={{ filtro_local_id|default:'' }}" class="btn-primary !bg-emerald-600 hover:!bg-emerald-700 text-xs !py-2 !px-3 shadow-sm flex items-center gap-1.5">
+            <div class="flex flex-wrap items-center gap-2">
+              <a href="{% url 'pages:exportar_matriz_qr_excel' %}?local={{ filtro_local_id|default:'' }}&temporalidad={{ temporalidad_actual|default:'' }}&fecha_desde={{ filtro_fecha_desde|default:'' }}&fecha_hasta={{ filtro_fecha_hasta|default:'' }}&fecha_exacta={{ filtro_fecha_exacta|default:'' }}&nps_cat={{ filtro_nps_cat|default:'' }}" class="btn-primary !bg-emerald-600 hover:!bg-emerald-700 text-xs !py-2 !px-3 shadow-sm flex items-center gap-1.5">
                 <i class="fa fa-file-excel"></i> Descargar Matriz (Excel)
               </a>
               <span class="text-xs font-bold px-3 py-1.5 rounded-full bg-slate-100 text-slate-700 whitespace-nowrap">
@@ -765,75 +826,55 @@
             </div>
           </div>
 
-
           {# LISTA DE TARJETAS DE RESPUESTAS #}
           <div class="space-y-3.5 max-h-[700px] overflow-y-auto pr-1">
             {% for r in ultimas_respuestas %}
             <div class="bg-white/95 rounded-2xl p-4 border border-slate-100 shadow-2xs hover:shadow-md transition space-y-3">
-              
-              {# FILA SUPERIOR: CLASIFICACIÓN (NPS Y CSAT), LOCAL Y FECHA #}
+
+              {# FILA SUPERIOR: CLASIFICACIÓN CANÓNICA (NPS, CSAT Y MOTIVO SELECCIONADO), LOCAL Y FECHA #}
               <div class="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-100">
                 <div class="flex flex-wrap items-center gap-1.5">
                   {# CLASIFICACIÓN: BADGE NPS #}
+                  {% if r.qr_info.nps_puntaje is not None %}
                   <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg text-xs font-black
-                    {% if r.nps_categoria == 'Promotor' %}bg-emerald-100 text-emerald-800 border border-emerald-200
-                    {% elif r.nps_categoria == 'Detractor' %}bg-rose-100 text-rose-800 border border-rose-200
+                    {% if r.qr_info.nps_categoria == 'Promotor' %}bg-emerald-100 text-emerald-800 border border-emerald-200
+                    {% elif r.qr_info.nps_categoria == 'Detractor' %}bg-rose-100 text-rose-800 border border-rose-200
                     {% else %}bg-amber-100 text-amber-800 border border-amber-200{% endif %}">
-                    {{ r.nps_categoria }} · NPS {{ r.nps_puntaje|default:"-" }}/10
-                  </span>
-
-                  {# CLASIFICACIÓN: EMOCIÓN CSAT #}
-                  {% if r.csat_emocion %}
-                  <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg text-xs font-bold bg-slate-100 text-slate-700 border border-slate-200/80">
-                    {% if r.csat_emocion == 'MUY_FELIZ' %}😍 Muy Feliz
-                    {% elif r.csat_emocion == 'FELIZ' %}😊 Feliz
-                    {% elif r.csat_emocion == 'NEUTRAL' %}😐 Neutral
-                    {% elif r.csat_emocion == 'INSATISFECHO' %}😞 Insatisfecho
-                    {% elif r.csat_emocion == 'MUY_INSATISFECHO' %}😡 Muy Insatisfecho
-                    {% else %}{{ r.get_csat_emocion_display }}{% endif %}
+                    {{ r.qr_info.nps_categoria }} · NPS {{ r.qr_info.nps_puntaje }}/10
                   </span>
                   {% endif %}
 
-                  {# CLASIFICACIÓN: CSAT 0-10 #}
-                  {% if r.csat_puntaje is not None %}
-                  <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg text-xs font-bold bg-amber-50 text-amber-800 border border-amber-200">
-                    ★ CSAT {{ r.csat_puntaje }}/10
+                  {# CLASIFICACIÓN: CSAT UNIFICADO (PUNTAJE + NIVEL) #}
+                  {% if r.qr_info.csat_tiene_valor %}
+                  <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg text-xs font-bold
+                    {% if r.qr_info.csat_grupo == 'SATISFACTORIO' %}bg-emerald-50 text-emerald-800 border border-emerald-200
+                    {% elif r.qr_info.csat_grupo == 'INSATISFECHO' %}bg-rose-50 text-rose-800 border border-rose-200
+                    {% else %}bg-amber-50 text-amber-800 border border-amber-200{% endif %}">
+                    {% if r.qr_info.csat_emocion == 'MUY_FELIZ' %}😍
+                    {% elif r.qr_info.csat_emocion == 'FELIZ' %}😊
+                    {% elif r.qr_info.csat_emocion == 'NEUTRAL' %}😐
+                    {% elif r.qr_info.csat_emocion == 'INSATISFECHO' %}😞
+                    {% elif r.qr_info.csat_emocion == 'MUY_INSATISFECHO' %}😡{% endif %}
+                    CSAT {{ r.qr_info.csat_puntaje_efectivo }}/10 · {{ r.qr_info.csat_emocion_label }}
                   </span>
                   {% endif %}
 
-                  {# MOTIVO PRINCIPAL DE EVALUACIÓN #}
-                  {% if r.motivo_evaluacion %}
-                  <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[11px] font-bold bg-purple-50 text-purple-700 border border-purple-200">
-                    <i class="fa fa-tag text-[9px]"></i>
-                    {{ r.get_motivo_evaluacion_display }}
+                  {# MOTIVO PRINCIPAL SELECCIONADO EN LA ENCUESTA #}
+                  {% if r.qr_info.tiene_motivo %}
+                  <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg text-xs font-bold bg-purple-50 text-purple-800 border border-purple-200">
+                    <i class="fa fa-tag text-[10px]"></i>
+                    {{ r.qr_info.motivo_label }}
+                  </span>
+                  {% else %}
+                  <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[11px] font-semibold bg-slate-100 text-slate-500 border border-slate-200">
+                    Sin motivo seleccionado
                   </span>
                   {% endif %}
-
-                  {# DIMENSIONES DEL RUBRO DETECTADAS #}
-                  {% if r.analisis_cat and r.analisis_cat.dimensiones_labels %}
-                    {% for dim_lbl in r.analisis_cat.dimensiones_labels %}
-                    <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[11px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200" title="Categoría del rubro detectada">
-                      <i class="fa fa-layer-group text-[9px]"></i>
-                      {{ dim_lbl }}
-                    </span>
-                    {% endfor %}
-                  {% endif %}
-
-                  {# SENTIMIENTO DEL COMENTARIO #}
-                  {% if r.comentario and r.analisis_cat and r.analisis_cat.sentimiento_texto %}
-                  <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[10px] font-extrabold
-                    {% if r.analisis_cat.sentimiento_texto == 'POSITIVO' %}bg-emerald-50 text-emerald-700 border border-emerald-200
-                    {% elif r.analisis_cat.sentimiento_texto == 'NEGATIVO' %}bg-rose-50 text-rose-700 border border-rose-200
-                    {% else %}bg-slate-100 text-slate-600 border border-slate-200{% endif %}">
-                    Texto {{ r.analisis_cat.sentimiento_texto|lower }}
-                  </span>
-                  {% endif %}
-
 
                   {# LOCAL DESDE EL CUAL PROVIENE #}
                   <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[11px] font-bold bg-blue-50 text-blue-700 border border-blue-100">
                     <i class="fa fa-store text-[10px]"></i>
-                    {{ r.local.nombre|default:"Local Principal" }}
+                    {{ r.local.nombre|default:"Local" }}
                   </span>
                 </div>
 
@@ -847,7 +888,7 @@
               {# FILA MEDIA: NOMBRE O ANÓNIMO #}
               <div class="flex items-center justify-between text-xs">
                 <div>
-                  {% if r.es_cliente_anonimo %}
+                  {% if r.qr_info.es_cliente_anonimo %}
                   <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-lg text-xs font-extrabold bg-slate-100 text-slate-600 border border-slate-200">
                     <i class="fa fa-user-secret text-slate-400"></i>
                     Anónimo
@@ -857,7 +898,7 @@
                     <span class="w-6 h-6 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center text-xs">
                       <i class="fa fa-user"></i>
                     </span>
-                    {{ r.nombre_cliente }}
+                    {{ r.qr_info.nombre_cliente }}
                   </span>
                   {% endif %}
                 </div>
@@ -869,20 +910,12 @@
                 {% endif %}
               </div>
 
-              {# COMENTARIO COMPLETO + ATRIBUTOS DEL RUBRO #}
-              <div class="bg-slate-50/90 p-3 rounded-xl border border-slate-100 text-xs text-slate-700 leading-relaxed space-y-2">
+              {# COMENTARIO COMPLETO #}
+              <div class="bg-slate-50/90 p-3 rounded-xl border border-slate-100 text-xs text-slate-700 leading-relaxed">
                 {% if r.comentario %}
                 <p class="font-normal italic text-slate-800">"{{ r.comentario }}"</p>
                 {% else %}
                 <p class="text-slate-400 italic text-[11px]">Sin comentario escrito por el cliente.</p>
-                {% endif %}
-                {% if r.analisis_cat and r.analisis_cat.atributos_detectados %}
-                <div class="flex flex-wrap items-center gap-1 pt-1 border-t border-slate-200/60">
-                  <span class="text-[10px] font-bold text-slate-400 mr-1">Atributos:</span>
-                  {% for attr_det in r.analisis_cat.atributos_detectados %}
-                  <span class="text-[10px] font-semibold px-2 py-0.5 rounded-md bg-white text-slate-600 border border-slate-200">{{ attr_det }}</span>
-                  {% endfor %}
-                </div>
                 {% endif %}
               </div>
 
@@ -890,9 +923,9 @@
             {% empty %}
             <div class="rounded-2xl p-10 text-center bg-white/60 border border-dashed border-slate-200 space-y-2">
               <div class="text-5xl mb-2">📭</div>
-              <h4 class="font-bold text-slate-800 text-base">Sin respuestas de códigos QR aún</h4>
+              <h4 class="font-bold text-slate-800 text-base">Sin evaluaciones</h4>
               <p class="text-slate-500 text-xs max-w-md mx-auto">
-                Los clientes que escaneen el código QR de cualquiera de tus locales aparecerán detallados aquí en tiempo real.
+                No existen respuestas de códigos QR para los filtros seleccionados.
               </p>
             </div>
             {% endfor %}
@@ -1137,6 +1170,10 @@
             <input type="hidden" name="csat_der_local" value="{{ csat_der_local }}">
             <input type="hidden" name="csat_der_temp" value="{{ csat_der_temp }}">
             {% if filtro_local_id %}<input type="hidden" name="local" value="{{ filtro_local_id }}">{% endif %}
+            {% if filtro_fecha_desde %}<input type="hidden" name="fecha_desde" value="{{ filtro_fecha_desde }}">{% endif %}
+            {% if filtro_fecha_hasta %}<input type="hidden" name="fecha_hasta" value="{{ filtro_fecha_hasta }}">{% endif %}
+            {% if filtro_fecha_exacta %}<input type="hidden" name="fecha_exacta" value="{{ filtro_fecha_exacta }}">{% endif %}
+            {% if filtro_nps_cat %}<input type="hidden" name="nps_cat" value="{{ filtro_nps_cat }}">{% endif %}
             <div class="flex items-center justify-between mb-3 pb-2 border-b border-slate-100">
               <div class="flex items-center gap-2">
                 <div class="w-8 h-8 rounded-xl bg-cbblue-50 text-cbblue flex items-center justify-center text-sm font-bold">
@@ -1182,23 +1219,30 @@
                 <span class="text-xs font-extrabold text-slate-600 uppercase tracking-wide flex items-center gap-1.5">
                   <i class="fa fa-heart text-cbblue"></i> Indicador NPS
                 </span>
+                {% if csat_nps_izq.tiene_nps %}
                 <span class="text-[10px] font-bold px-2.5 py-0.5 rounded-full
                   {% if csat_nps_izq.nps_score >= 50 %}bg-emerald-100 text-emerald-700
                   {% elif csat_nps_izq.nps_score >= 0 %}bg-amber-100 text-amber-700
                   {% else %}bg-rose-100 text-rose-700{% endif %}">
                   {{ csat_nps_izq.nps_badge }}
                 </span>
+                {% endif %}
               </div>
+              {% if csat_nps_izq.tiene_nps %}
               <div class="my-3">
                 <div class="text-4xl font-black {% if csat_nps_izq.nps_score >= 50 %}text-emerald-700{% elif csat_nps_izq.nps_score >= 0 %}text-amber-600{% else %}text-rose-600{% endif %}">
-                  {% if csat_nps_izq.nps_score >= 0 %}+{% endif %}{{ csat_nps_izq.nps_score|default:0 }}
+                  {% if csat_nps_izq.nps_score >= 0 %}+{% endif %}{{ csat_nps_izq.nps_score }}
                 </div>
                 <div class="text-xs text-slate-500 mt-1">Nota media: <b>{{ csat_nps_izq.promedio_nps|floatformat:1 }}</b> / 10</div>
               </div>
               <div class="pt-2.5 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-500">
                 <span>Escala -100 a +100</span>
-                <b class="text-slate-700">{{ csat_nps_izq.total_nps|default:0 }} encuestas</b>
+                <b class="text-slate-700">{{ csat_nps_izq.total_nps }} encuestas</b>
               </div>
+              {% else %}
+              <div class="my-5 text-base font-bold text-slate-400">Sin evaluaciones</div>
+              <div class="pt-2.5 border-t border-slate-100 text-[11px] text-slate-400">Encuestas QR</div>
+              {% endif %}
             </div>
 
             {# Tarjeta Indicador CSAT #}
@@ -1207,23 +1251,30 @@
                 <span class="text-xs font-extrabold text-slate-600 uppercase tracking-wide flex items-center gap-1.5">
                   <i class="fa fa-face-laugh-beam text-cbgreen"></i> Indicador CSAT
                 </span>
+                {% if csat_nps_izq.tiene_csat %}
                 <span class="text-[10px] font-bold px-2.5 py-0.5 rounded-full
                   {% if csat_nps_izq.csat_pct >= 75 %}bg-emerald-100 text-emerald-700
                   {% elif csat_nps_izq.csat_pct >= 50 %}bg-amber-100 text-amber-700
                   {% else %}bg-rose-100 text-rose-700{% endif %}">
                   {% if csat_nps_izq.csat_pct >= 75 %}Óptimo{% elif csat_nps_izq.csat_pct >= 50 %}Aceptable{% else %}En Revisión{% endif %}
                 </span>
+                {% endif %}
               </div>
+              {% if csat_nps_izq.tiene_csat %}
               <div class="my-3">
                 <div class="text-4xl font-black text-cbgreen-700">
                   {{ csat_nps_izq.csat_pct|floatformat:1 }}%
                 </div>
-                <div class="text-xs text-slate-500 mt-1">Promedio escala: <b>{{ csat_nps_izq.csat_escala_5|floatformat:2 }}</b> / 5.0</div>
+                <div class="text-xs text-slate-500 mt-1">Promedio escala: <b>{{ csat_nps_izq.promedio_csat_10|floatformat:1 }}</b> / 10 ({{ csat_nps_izq.csat_escala_5|floatformat:2 }} / 5.0)</div>
               </div>
               <div class="pt-2.5 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-500">
                 <span>Clientes Satisfechos: <b>{{ csat_nps_izq.csat_satisfechos }}</b></span>
-                <b class="text-slate-700">{{ csat_nps_izq.csat_total|default:0 }} evaluaciones</b>
+                <b class="text-slate-700">{{ csat_nps_izq.csat_total }} evaluaciones</b>
               </div>
+              {% else %}
+              <div class="my-5 text-base font-bold text-slate-400">Sin evaluaciones</div>
+              <div class="pt-2.5 border-t border-slate-100 text-[11px] text-slate-400">Encuestas QR</div>
+              {% endif %}
             </div>
           </div>
 
@@ -1234,41 +1285,50 @@
                 <h3 class="text-base font-extrabold text-slate-900 flex items-center gap-2">
                   <i class="fa fa-users text-cbblue"></i> Distribución del NPS
                 </h3>
-                <p class="text-xs text-slate-500">Segmentación de clientes en Promotores, Pasivos y Detractores</p>
+                <p class="text-xs text-slate-500">Segmentación de clientes evaluados en encuestas QR</p>
               </div>
-              <span class="text-xs font-bold text-slate-500">{{ csat_nps_izq.total_nps|default:0 }} respuestas</span>
+              <span class="text-xs font-bold text-slate-500">{{ csat_nps_izq.total_nps }} respuestas</span>
             </div>
 
-            {# Barra apilada NPS #}
-            <div class="flex gap-1.5 h-5 rounded-xl overflow-hidden bg-slate-100 mb-5">
-              <div class="bg-emerald-500 transition-all" style="width:{{ csat_nps_izq.promotores_pct|default:0 }}%" title="Promotores {{ csat_nps_izq.promotores_pct }}%"></div>
-              <div class="bg-amber-400 transition-all" style="width:{{ csat_nps_izq.pasivos_pct|default:0 }}%" title="Pasivos {{ csat_nps_izq.pasivos_pct }}%"></div>
-              <div class="bg-rose-500 transition-all" style="width:{{ csat_nps_izq.detractores_pct|default:0 }}%" title="Detractores {{ csat_nps_izq.detractores_pct }}%"></div>
+            {% if csat_nps_izq.tiene_nps %}
+            <div class="flex gap-1 h-5 rounded-xl overflow-hidden bg-slate-100 mb-5">
+              {% if csat_nps_izq.promotores > 0 %}<div class="bg-emerald-500 transition-all" style="width:{{ csat_nps_izq.promotores_pct }}%" title="Promotores {{ csat_nps_izq.promotores_pct }}%"></div>{% endif %}
+              {% if csat_nps_izq.pasivos > 0 %}<div class="bg-amber-400 transition-all" style="width:{{ csat_nps_izq.pasivos_pct }}%" title="Pasivos {{ csat_nps_izq.pasivos_pct }}%"></div>{% endif %}
+              {% if csat_nps_izq.detractores > 0 %}<div class="bg-rose-500 transition-all" style="width:{{ csat_nps_izq.detractores_pct }}%" title="Detractores {{ csat_nps_izq.detractores_pct }}%"></div>{% endif %}
             </div>
 
-            <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              {% if csat_nps_izq.promotores > 0 %}
               <div class="p-3.5 rounded-2xl bg-emerald-50/80 border border-emerald-100 flex flex-col justify-between">
-                <div class="flex items-center justify-between mb-1">
-                  <span class="font-bold text-emerald-800">😍 Promotores (9-10)</span>
-                  <span class="text-[11px] font-extrabold text-emerald-700">{{ csat_nps_izq.promotores_pct }}%</span>
+                <div class="text-base font-bold text-emerald-900 leading-snug break-words">😍 Promotores (9-10)</div>
+                <div class="flex items-baseline justify-between mt-2">
+                  <span class="text-2xl font-black text-emerald-700">{{ csat_nps_izq.promotores }}</span>
+                  <span class="text-sm font-extrabold text-emerald-700">{{ csat_nps_izq.promotores_pct }}%</span>
                 </div>
-                <div class="text-2xl font-black text-emerald-700">{{ csat_nps_izq.promotores|default:0 }}</div>
               </div>
+              {% endif %}
+              {% if csat_nps_izq.pasivos > 0 %}
               <div class="p-3.5 rounded-2xl bg-amber-50/80 border border-amber-100 flex flex-col justify-between">
-                <div class="flex items-center justify-between mb-1">
-                  <span class="font-bold text-amber-800">😐 Pasivos (7-8)</span>
-                  <span class="text-[11px] font-extrabold text-amber-700">{{ csat_nps_izq.pasivos_pct }}%</span>
+                <div class="text-base font-bold text-amber-900 leading-snug break-words">😐 Pasivos (7-8)</div>
+                <div class="flex items-baseline justify-between mt-2">
+                  <span class="text-2xl font-black text-amber-700">{{ csat_nps_izq.pasivos }}</span>
+                  <span class="text-sm font-extrabold text-amber-700">{{ csat_nps_izq.pasivos_pct }}%</span>
                 </div>
-                <div class="text-2xl font-black text-amber-700">{{ csat_nps_izq.pasivos|default:0 }}</div>
               </div>
+              {% endif %}
+              {% if csat_nps_izq.detractores > 0 %}
               <div class="p-3.5 rounded-2xl bg-rose-50/80 border border-rose-100 flex flex-col justify-between">
-                <div class="flex items-center justify-between mb-1">
-                  <span class="font-bold text-rose-800">😡 Detractores (0-6)</span>
-                  <span class="text-[11px] font-extrabold text-rose-700">{{ csat_nps_izq.detractores_pct }}%</span>
+                <div class="text-base font-bold text-rose-900 leading-snug break-words">😡 Detractores (0-6)</div>
+                <div class="flex items-baseline justify-between mt-2">
+                  <span class="text-2xl font-black text-rose-700">{{ csat_nps_izq.detractores }}</span>
+                  <span class="text-sm font-extrabold text-rose-700">{{ csat_nps_izq.detractores_pct }}%</span>
                 </div>
-                <div class="text-2xl font-black text-rose-700">{{ csat_nps_izq.detractores|default:0 }}</div>
               </div>
+              {% endif %}
             </div>
+            {% else %}
+            <div class="py-8 text-center text-base font-semibold text-slate-400">Sin evaluaciones</div>
+            {% endif %}
           </div>
 
           {# 4. Abajo de las tarjetas: Distribución del CSAT #}
@@ -1278,60 +1338,76 @@
                 <h3 class="text-base font-extrabold text-slate-900 flex items-center gap-2">
                   <i class="fa fa-face-smile text-cbgreen"></i> Distribución del CSAT
                 </h3>
-                <p class="text-xs text-slate-500">Desglose de emociones de satisfacción capturadas en encuestas nativas</p>
+                <p class="text-xs text-slate-500">Solo niveles con respuestas registradas en encuestas QR</p>
               </div>
+              {% if csat_nps_izq.tiene_csat %}
               <span class="text-xs font-bold text-cbgreen-700 bg-cbgreen-50 px-2.5 py-1 rounded-full">
-                {{ csat_nps_izq.csat_pct|floatformat:1 }}% Felices
+                {{ csat_nps_izq.csat_pct|floatformat:1 }}% Satisfechos
               </span>
+              {% endif %}
             </div>
 
-            <div class="space-y-3 text-xs">
+            {% if csat_nps_izq.tiene_csat %}
+            <div class="space-y-3.5">
+              {% if csat_nps_izq.muy_feliz > 0 %}
               <div>
-                <div class="flex justify-between mb-1 font-semibold text-slate-700">
-                  <span>😍 Muy feliz (5/5)</span>
-                  <span><b>{{ csat_nps_izq.muy_feliz|default:0 }}</b> ({{ csat_nps_izq.muy_feliz_pct }}%)</span>
+                <div class="flex flex-wrap items-baseline justify-between gap-2 mb-1">
+                  <span class="text-base font-bold text-slate-800 leading-snug">😍 Muy feliz (9-10)</span>
+                  <span class="text-sm font-bold text-slate-700"><b>{{ csat_nps_izq.muy_feliz }}</b> ({{ csat_nps_izq.muy_feliz_pct }}%)</span>
                 </div>
                 <div class="h-3 bg-slate-100 rounded-full overflow-hidden">
                   <div class="h-full bg-emerald-500 rounded-full" style="width: {{ csat_nps_izq.muy_feliz_pct }}%"></div>
                 </div>
               </div>
+              {% endif %}
+              {% if csat_nps_izq.feliz > 0 %}
               <div>
-                <div class="flex justify-between mb-1 font-semibold text-slate-700">
-                  <span>😊 Feliz (4/5)</span>
-                  <span><b>{{ csat_nps_izq.feliz|default:0 }}</b> ({{ csat_nps_izq.feliz_pct }}%)</span>
+                <div class="flex flex-wrap items-baseline justify-between gap-2 mb-1">
+                  <span class="text-base font-bold text-slate-800 leading-snug">😊 Feliz (7-8)</span>
+                  <span class="text-sm font-bold text-slate-700"><b>{{ csat_nps_izq.feliz }}</b> ({{ csat_nps_izq.feliz_pct }}%)</span>
                 </div>
                 <div class="h-3 bg-slate-100 rounded-full overflow-hidden">
                   <div class="h-full bg-teal-500 rounded-full" style="width: {{ csat_nps_izq.feliz_pct }}%"></div>
                 </div>
               </div>
+              {% endif %}
+              {% if csat_nps_izq.neutral > 0 %}
               <div>
-                <div class="flex justify-between mb-1 font-semibold text-slate-700">
-                  <span>😐 Neutral / Pasivo (3/5)</span>
-                  <span><b>{{ csat_nps_izq.neutral|default:0 }}</b> ({{ csat_nps_izq.neutral_pct }}%)</span>
+                <div class="flex flex-wrap items-baseline justify-between gap-2 mb-1">
+                  <span class="text-base font-bold text-slate-800 leading-snug">😐 Neutral (5-6)</span>
+                  <span class="text-sm font-bold text-slate-700"><b>{{ csat_nps_izq.neutral }}</b> ({{ csat_nps_izq.neutral_pct }}%)</span>
                 </div>
                 <div class="h-3 bg-slate-100 rounded-full overflow-hidden">
                   <div class="h-full bg-amber-400 rounded-full" style="width: {{ csat_nps_izq.neutral_pct }}%"></div>
                 </div>
               </div>
+              {% endif %}
+              {% if csat_nps_izq.insatisfecho > 0 %}
               <div>
-                <div class="flex justify-between mb-1 font-semibold text-slate-700">
-                  <span>😞 Insatisfecho (2/5)</span>
-                  <span><b>{{ csat_nps_izq.insatisfecho|default:0 }}</b> ({{ csat_nps_izq.insatisfecho_pct }}%)</span>
+                <div class="flex flex-wrap items-baseline justify-between gap-2 mb-1">
+                  <span class="text-base font-bold text-slate-800 leading-snug">😞 Insatisfecho (3-4)</span>
+                  <span class="text-sm font-bold text-slate-700"><b>{{ csat_nps_izq.insatisfecho }}</b> ({{ csat_nps_izq.insatisfecho_pct }}%)</span>
                 </div>
                 <div class="h-3 bg-slate-100 rounded-full overflow-hidden">
                   <div class="h-full bg-orange-400 rounded-full" style="width: {{ csat_nps_izq.insatisfecho_pct }}%"></div>
                 </div>
               </div>
+              {% endif %}
+              {% if csat_nps_izq.muy_insatisfecho > 0 %}
               <div>
-                <div class="flex justify-between mb-1 font-semibold text-slate-700">
-                  <span>😡 Muy insatisfecho (1/5)</span>
-                  <span><b>{{ csat_nps_izq.muy_insatisfecho|default:0 }}</b> ({{ csat_nps_izq.muy_insatisfecho_pct }}%)</span>
+                <div class="flex flex-wrap items-baseline justify-between gap-2 mb-1">
+                  <span class="text-base font-bold text-slate-800 leading-snug">😡 Muy insatisfecho (0-2)</span>
+                  <span class="text-sm font-bold text-slate-700"><b>{{ csat_nps_izq.muy_insatisfecho }}</b> ({{ csat_nps_izq.muy_insatisfecho_pct }}%)</span>
                 </div>
                 <div class="h-3 bg-slate-100 rounded-full overflow-hidden">
                   <div class="h-full bg-rose-500 rounded-full" style="width: {{ csat_nps_izq.muy_insatisfecho_pct }}%"></div>
                 </div>
               </div>
+              {% endif %}
             </div>
+            {% else %}
+            <div class="py-8 text-center text-base font-semibold text-slate-400">Sin evaluaciones</div>
+            {% endif %}
           </div>
 
         </div>
@@ -1345,14 +1421,18 @@
             <input type="hidden" name="csat_izq_local" value="{{ csat_izq_local }}">
             <input type="hidden" name="csat_izq_temp" value="{{ csat_izq_temp }}">
             {% if filtro_local_id %}<input type="hidden" name="local" value="{{ filtro_local_id }}">{% endif %}
+            {% if filtro_fecha_desde %}<input type="hidden" name="fecha_desde" value="{{ filtro_fecha_desde }}">{% endif %}
+            {% if filtro_fecha_hasta %}<input type="hidden" name="fecha_hasta" value="{{ filtro_fecha_hasta }}">{% endif %}
+            {% if filtro_fecha_exacta %}<input type="hidden" name="fecha_exacta" value="{{ filtro_fecha_exacta }}">{% endif %}
+            {% if filtro_nps_cat %}<input type="hidden" name="nps_cat" value="{{ filtro_nps_cat }}">{% endif %}
             <div class="flex items-center justify-between mb-3 pb-2 border-b border-slate-100">
               <div class="flex items-center gap-2">
                 <div class="w-8 h-8 rounded-xl bg-cbgreen-50 text-cbgreen-700 flex items-center justify-center text-sm font-bold">
                   <i class="fa fa-layer-group"></i>
                 </div>
                 <div>
-                  <h3 class="text-sm font-extrabold text-slate-900">Filtros Zona Derecha · Áreas Evaluadas según CSAT</h3>
-                  <p class="text-[11px] text-slate-500">Filtra el análisis de áreas mejor y peor evaluadas por Local y Temporalidad</p>
+                  <h3 class="text-sm font-extrabold text-slate-900">Filtros Zona Derecha · Motivos Evaluados según CSAT</h3>
+                  <p class="text-[11px] text-slate-500">Filtra el análisis de motivos reales por Local y Temporalidad</p>
                 </div>
               </div>
               <span class="text-[10px] font-bold px-2.5 py-1 rounded-full bg-cbgreen-50 text-cbgreen-700">{{ csat_der_temp_label }}</span>
@@ -1360,7 +1440,7 @@
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
                 <label class="block text-xs font-bold text-slate-600 mb-1">
-                  <i class="fa fa-store text-cbgreen-600 mr-1"></i>Local (Análisis de Áreas)
+                  <i class="fa fa-store text-cbgreen-600 mr-1"></i>Local (Análisis de Motivos)
                 </label>
                 <select name="csat_der_local" class="form-input text-xs !bg-white rounded-xl" onchange="this.form.submit()">
                   <option value="">— Todos los locales —</option>
@@ -1371,7 +1451,7 @@
               </div>
               <div>
                 <label class="block text-xs font-bold text-slate-600 mb-1">
-                  <i class="fa fa-calendar-days text-cbblue-600 mr-1"></i>Temporalidad (Análisis de Áreas)
+                  <i class="fa fa-calendar-days text-cbblue-600 mr-1"></i>Temporalidad (Análisis de Motivos)
                 </label>
                 <select name="csat_der_temp" class="form-input text-xs !bg-white rounded-xl" onchange="this.form.submit()">
                   {% for opt_val, opt_label, opt_days in temporalidad_choices %}
@@ -1387,13 +1467,14 @@
             <div class="flex items-center justify-between mb-4">
               <div>
                 <h3 class="text-base font-extrabold text-slate-900 flex items-center gap-2">
-                  <i class="fa fa-ranking-star text-cbblue"></i> Áreas Mejor y Peor Evaluadas según CSAT
+                  <i class="fa fa-ranking-star text-cbblue"></i> Motivos Mejor y Peor Evaluados según CSAT
                 </h3>
-                <p class="text-xs text-slate-500">Información extraída directamente desde las encuestas nativas del sistema</p>
+                <p class="text-xs text-slate-500">Calculado únicamente sobre motivos con respuestas reales en encuestas QR</p>
               </div>
-              <span class="text-[11px] font-bold text-slate-500">{{ csat_nps_der.total_evaluaciones_area|default:0 }} menciones evaluadas</span>
+              <span class="text-[11px] font-bold text-slate-500">{{ csat_nps_der.total_evaluaciones_area }} evaluaciones</span>
             </div>
 
+            {% if csat_nps_der.tiene_datos and csat_nps_der.mejor_area %}
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
               {# Mejor Área Evaluada #}
               <div class="p-4 rounded-2xl bg-emerald-50/70 border border-emerald-200 flex items-start gap-3">
@@ -1402,10 +1483,10 @@
                 </div>
                 <div class="min-w-0 flex-1">
                   <div class="inline-flex items-center gap-1 text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 mb-1">
-                    🏆 Área Mejor Evaluada
+                    🏆 Mejor Evaluado
                   </div>
-                  <div class="font-black text-slate-900 text-sm truncate">{{ csat_nps_der.mejor_area.nombre }}</div>
-                  <div class="text-xs font-bold text-emerald-700 mt-0.5">
+                  <div class="font-black text-slate-900 text-base leading-snug break-words">{{ csat_nps_der.mejor_area.nombre }}</div>
+                  <div class="text-xs font-bold text-emerald-700 mt-1">
                     {{ csat_nps_der.mejor_area.pct_satisfactorio|floatformat:1 }}% CSAT Satisfactorio
                   </div>
                   <div class="text-[11px] text-slate-500 mt-0.5">
@@ -1421,116 +1502,141 @@
                 </div>
                 <div class="min-w-0 flex-1">
                   <div class="inline-flex items-center gap-1 text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full bg-rose-100 text-rose-800 mb-1">
-                    ⚠️ Área Peor Evaluada
+                    ⚠️ Peor Evaluado
                   </div>
-                  <div class="font-black text-slate-900 text-sm truncate">{{ csat_nps_der.peor_area.nombre }}</div>
-                  <div class="text-xs font-bold text-rose-700 mt-0.5">
+                  {% if csat_nps_der.peor_area %}
+                  <div class="font-black text-slate-900 text-base leading-snug break-words">{{ csat_nps_der.peor_area.nombre }}</div>
+                  <div class="text-xs font-bold text-rose-700 mt-1">
                     {{ csat_nps_der.peor_area.pct_satisfactorio|floatformat:1 }}% CSAT Satisfactorio ({{ csat_nps_der.peor_area.pct_insatisfechos|floatformat:1 }}% Insat.)
                   </div>
                   <div class="text-[11px] text-slate-500 mt-0.5">
-                    {{ csat_nps_der.peor_area.insatisfechos }} insatisfechas · {{ csat_nps_der.peor_area.pasivos }} pasivas
+                    {{ csat_nps_der.peor_area.insatisfechos }} insatisfechas de {{ csat_nps_der.peor_area.total }} evaluaciones
                   </div>
+                  {% else %}
+                  <div class="font-bold text-slate-500 text-sm mt-1">Solo 1 categoría evaluada</div>
+                  {% endif %}
                 </div>
               </div>
             </div>
+            {% else %}
+            <div class="py-8 text-center text-base font-semibold text-slate-400">Sin evaluaciones</div>
+            {% endif %}
           </div>
 
-          {# 3. TRES GRÁFICOS DE BARRAS: SATISFACTORIO, PASIVOS E INSATISFECHOS EXTRAÍDOS DESDE LAS ENCUESTAS #}
+          {# 3. TRES GRÁFICOS DE BARRAS: SATISFACTORIO, PASIVOS E INSATISFECHOS (SOLO CATEGORÍAS CON RESPUESTAS · ETIQUETAS >= 16PX) #}
 
           {# Gráfico de Barras 1: SATISFACTORIO #}
           <div class="glass-effect rounded-3xl p-5 shadow-sm border border-emerald-100">
-            <div class="flex items-center justify-between mb-3">
+            <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
               <div class="flex items-center gap-2">
                 <span class="w-8 h-8 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center text-sm font-bold"><i class="fa fa-face-laugh-beam"></i></span>
                 <div>
-                  <h4 class="text-sm font-extrabold text-slate-900">1. Gráfico de Barras · Satisfactorio por Área (CSAT)</h4>
-                  <p class="text-[11px] text-slate-500">Evaluaciones Muy Feliz y Feliz por área según encuestas</p>
+                  <h4 class="text-sm font-extrabold text-slate-900">1. Satisfactorio por Categoría (CSAT 7-10)</h4>
+                  <p class="text-[11px] text-slate-500">Solo categorías con respuestas satisfactorias registradas</p>
                 </div>
               </div>
               <span class="text-xs font-extrabold px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
-                {{ csat_nps_der.total_satisfactorio|default:0 }} satisfactorios
+                {{ csat_nps_der.total_satisfactorio }} satisfactorios
               </span>
             </div>
-            <div class="space-y-2.5">
+            {% if csat_nps_der.total_satisfactorio > 0 %}
+            <div class="space-y-3.5">
               {% for area in csat_nps_der.areas_list %}
+              {% if area.satisfactorio > 0 %}
               <div>
-                <div class="flex items-center justify-between text-xs mb-1">
-                  <span class="font-bold text-slate-800 flex items-center gap-1.5">
-                    <i class="fa {{ area.icono }} text-emerald-600"></i> {{ area.nombre }}
+                <div class="flex flex-col sm:flex-row sm:items-baseline sm:justify-between gap-1 mb-1.5">
+                  <span class="text-base font-bold text-slate-900 leading-snug break-words flex items-center gap-2">
+                    <i class="fa {{ area.icono }} text-emerald-600 shrink-0"></i> {{ area.nombre }}
                   </span>
-                  <span class="font-bold text-emerald-700">{{ area.satisfactorio }} resp. ({{ area.pct_satisfactorio|floatformat:1 }}%)</span>
+                  <span class="text-sm font-bold text-emerald-700 shrink-0">{{ area.satisfactorio }} de {{ area.total }} resp. ({{ area.pct_satisfactorio|floatformat:1 }}%)</span>
                 </div>
-                <div class="h-3 w-full bg-slate-100 rounded-full overflow-hidden">
+                <div class="h-3.5 w-full bg-slate-100 rounded-full overflow-hidden">
                   <div class="h-full bg-gradient-to-r from-emerald-500 to-teal-400 rounded-full transition-all duration-500"
-                       style="width: {{ area.pct_satisfactorio|floatformat:0 }}%; min-width: {% if area.satisfactorio > 0 %}8px{% else %}0px{% endif %};"></div>
+                       style="width: {{ area.pct_satisfactorio }}%; min-width: 8px;"></div>
                 </div>
               </div>
+              {% endif %}
               {% endfor %}
             </div>
+            {% else %}
+            <div class="py-6 text-center text-base font-semibold text-slate-400">Sin evaluaciones</div>
+            {% endif %}
           </div>
 
           {# Gráfico de Barras 2: PASIVOS #}
           <div class="glass-effect rounded-3xl p-5 shadow-sm border border-amber-100">
-            <div class="flex items-center justify-between mb-3">
+            <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
               <div class="flex items-center gap-2">
                 <span class="w-8 h-8 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center text-sm font-bold"><i class="fa fa-face-meh"></i></span>
                 <div>
-                  <h4 class="text-sm font-extrabold text-slate-900">2. Gráfico de Barras · Pasivos por Área (CSAT)</h4>
-                  <p class="text-[11px] text-slate-500">Evaluaciones Neutrales / Pasivas por área según encuestas</p>
+                  <h4 class="text-sm font-extrabold text-slate-900">2. Neutrales por Categoría (CSAT 5-6)</h4>
+                  <p class="text-[11px] text-slate-500">Solo categorías con respuestas neutrales registradas</p>
                 </div>
               </div>
               <span class="text-xs font-extrabold px-2.5 py-1 rounded-full bg-amber-50 text-amber-700 border border-amber-200">
-                {{ csat_nps_der.total_pasivos|default:0 }} pasivos
+                {{ csat_nps_der.total_pasivos }} neutrales
               </span>
             </div>
-            <div class="space-y-2.5">
+            {% if csat_nps_der.total_pasivos > 0 %}
+            <div class="space-y-3.5">
               {% for area in csat_nps_der.areas_list %}
+              {% if area.pasivos > 0 %}
               <div>
-                <div class="flex items-center justify-between text-xs mb-1">
-                  <span class="font-bold text-slate-800 flex items-center gap-1.5">
-                    <i class="fa {{ area.icono }} text-amber-600"></i> {{ area.nombre }}
+                <div class="flex flex-col sm:flex-row sm:items-baseline sm:justify-between gap-1 mb-1.5">
+                  <span class="text-base font-bold text-slate-900 leading-snug break-words flex items-center gap-2">
+                    <i class="fa {{ area.icono }} text-amber-600 shrink-0"></i> {{ area.nombre }}
                   </span>
-                  <span class="font-bold text-amber-700">{{ area.pasivos }} resp. ({{ area.pct_pasivos|floatformat:1 }}%)</span>
+                  <span class="text-sm font-bold text-amber-700 shrink-0">{{ area.pasivos }} de {{ area.total }} resp. ({{ area.pct_pasivos|floatformat:1 }}%)</span>
                 </div>
-                <div class="h-3 w-full bg-slate-100 rounded-full overflow-hidden">
+                <div class="h-3.5 w-full bg-slate-100 rounded-full overflow-hidden">
                   <div class="h-full bg-gradient-to-r from-amber-400 to-yellow-400 rounded-full transition-all duration-500"
-                       style="width: {{ area.pct_pasivos|floatformat:0 }}%; min-width: {% if area.pasivos > 0 %}8px{% else %}0px{% endif %};"></div>
+                       style="width: {{ area.pct_pasivos }}%; min-width: 8px;"></div>
                 </div>
               </div>
+              {% endif %}
               {% endfor %}
             </div>
+            {% else %}
+            <div class="py-6 text-center text-base font-semibold text-slate-400">Sin evaluaciones</div>
+            {% endif %}
           </div>
 
           {# Gráfico de Barras 3: INSATISFECHOS #}
           <div class="glass-effect rounded-3xl p-5 shadow-sm border border-rose-100">
-            <div class="flex items-center justify-between mb-3">
+            <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
               <div class="flex items-center gap-2">
                 <span class="w-8 h-8 rounded-xl bg-rose-100 text-rose-700 flex items-center justify-center text-sm font-bold"><i class="fa fa-face-frown"></i></span>
                 <div>
-                  <h4 class="text-sm font-extrabold text-slate-900">3. Gráfico de Barras · Insatisfechos por Área (CSAT)</h4>
-                  <p class="text-[11px] text-slate-500">Evaluaciones Insatisfecho y Muy Insatisfecho por área según encuestas</p>
+                  <h4 class="text-sm font-extrabold text-slate-900">3. Insatisfechos por Categoría (CSAT 0-4)</h4>
+                  <p class="text-[11px] text-slate-500">Solo categorías con respuestas insatisfechas registradas</p>
                 </div>
               </div>
               <span class="text-xs font-extrabold px-2.5 py-1 rounded-full bg-rose-50 text-rose-700 border border-rose-200">
-                {{ csat_nps_der.total_insatisfechos|default:0 }} insatisfechos
+                {{ csat_nps_der.total_insatisfechos }} insatisfechos
               </span>
             </div>
-            <div class="space-y-2.5">
+            {% if csat_nps_der.total_insatisfechos > 0 %}
+            <div class="space-y-3.5">
               {% for area in csat_nps_der.areas_list %}
+              {% if area.insatisfechos > 0 %}
               <div>
-                <div class="flex items-center justify-between text-xs mb-1">
-                  <span class="font-bold text-slate-800 flex items-center gap-1.5">
-                    <i class="fa {{ area.icono }} text-rose-600"></i> {{ area.nombre }}
+                <div class="flex flex-col sm:flex-row sm:items-baseline sm:justify-between gap-1 mb-1.5">
+                  <span class="text-base font-bold text-slate-900 leading-snug break-words flex items-center gap-2">
+                    <i class="fa {{ area.icono }} text-rose-600 shrink-0"></i> {{ area.nombre }}
                   </span>
-                  <span class="font-bold text-rose-700">{{ area.insatisfechos }} resp. ({{ area.pct_insatisfechos|floatformat:1 }}%)</span>
+                  <span class="text-sm font-bold text-rose-700 shrink-0">{{ area.insatisfechos }} de {{ area.total }} resp. ({{ area.pct_insatisfechos|floatformat:1 }}%)</span>
                 </div>
-                <div class="h-3 w-full bg-slate-100 rounded-full overflow-hidden">
+                <div class="h-3.5 w-full bg-slate-100 rounded-full overflow-hidden">
                   <div class="h-full bg-gradient-to-r from-rose-500 to-orange-500 rounded-full transition-all duration-500"
-                       style="width: {{ area.pct_insatisfechos|floatformat:0 }}%; min-width: {% if area.insatisfechos > 0 %}8px{% else %}0px{% endif %};"></div>
+                       style="width: {{ area.pct_insatisfechos }}%; min-width: 8px;"></div>
                 </div>
               </div>
+              {% endif %}
               {% endfor %}
             </div>
+            {% else %}
+            <div class="py-6 text-center text-base font-semibold text-slate-400">Sin evaluaciones</div>
+            {% endif %}
           </div>
 
         </div>
@@ -1540,7 +1646,7 @@
     {% endif %}
 
     {# ============================================================ #}
-    {#  TAB 3 · RESEÑAS GOOGLE (VISTA DE ANÁLISIS GOOGLE MAQUETADA) #}
+    {#  TAB 3 · RESEÑAS GOOGLE MAPS (100% SEPARADAS DE QR · SIN SUPOSICIONES NI MOCKS) #}
     {# ============================================================ #}
     {% if tab_actual == 'google' %}
     <div class="animate-fade-up delay-4 mb-10 space-y-6">
@@ -1549,14 +1655,17 @@
       <form method="GET" id="filtrosGoogleForm" class="glass-effect rounded-2xl p-4 sm:p-5 border border-slate-100 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4">
         <input type="hidden" name="tab" value="google">
         {% if welcome %}<input type="hidden" name="welcome" value="1">{% endif %}
+        {% if filtro_fecha_desde %}<input type="hidden" name="fecha_desde" value="{{ filtro_fecha_desde }}">{% endif %}
+        {% if filtro_fecha_hasta %}<input type="hidden" name="fecha_hasta" value="{{ filtro_fecha_hasta }}">{% endif %}
+        {% if filtro_fecha_exacta %}<input type="hidden" name="fecha_exacta" value="{{ filtro_fecha_exacta }}">{% endif %}
 
         <div class="flex items-center gap-3">
           <span class="w-10 h-10 rounded-xl bg-gradient-to-br from-cbgreen via-emerald-500 to-teal-500 text-white flex items-center justify-center text-lg font-bold shadow-md shadow-emerald-500/20">
             <i class="fa fa-sliders"></i>
           </span>
           <div>
-            <h3 class="text-base font-extrabold text-slate-900 leading-tight">Filtros Análisis Google</h3>
-            <p class="text-xs text-slate-500">Selecciona por Local y Temporalidad para ajustar los cálculos</p>
+            <h3 class="text-base font-extrabold text-slate-900 leading-tight">Filtros Google Maps</h3>
+            <p class="text-xs text-slate-500">Filtra tus reseñas de Google Maps por Local y Temporalidad (separado de encuestas QR)</p>
           </div>
         </div>
 
@@ -1598,8 +1707,8 @@
         </div>
       </form>
 
-      {# ================= 1B. CONEXIÓN GOOGLE MAPS (LINK → GOOGLE PLACES API) ================= #}
-      <div class="glass-effect rounded-2xl p-4 sm:p-5 border border-blue-100/90 bg-gradient-to-r from-white via-blue-50/40 to-emerald-50/40 shadow-sm">
+      {# ================= 1B. CONEXIÓN GOOGLE MAPS (LINK → GOOGLE PLACES API BACKEND) ================= #}
+      <div class="glass-effect rounded-2xl p-4 sm:p-5 border border-blue-100/90 bg-gradient-to-r from-white via-blue-50/40 to-emerald-50/40 shadow-sm space-y-4">
         <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div class="flex items-start gap-3">
             <span class="w-10 h-10 rounded-xl bg-gradient-to-br from-cbblue to-indigo-600 text-white flex items-center justify-center text-lg shadow-md shadow-cbblue/20 shrink-0">
@@ -1607,24 +1716,24 @@
             </span>
             <div>
               <div class="flex flex-wrap items-center gap-2">
-                <h3 class="text-sm sm:text-base font-extrabold text-slate-900">Conectar Perfil de Google Maps</h3>
+                <h3 class="text-sm sm:text-base font-extrabold text-slate-900">Conectar Perfil Oficial de Google Maps</h3>
                 {% if google_local_activo and google_local_activo.google_place_id %}
-                  <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-100 text-emerald-800 border border-emerald-200">
-                    <i class="fa fa-check-circle"></i> Conectado · {{ google_local_activo.google_place_id|truncatechars:22 }}
+                  <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-extrabold bg-emerald-100 text-emerald-800 border border-emerald-200">
+                    <i class="fa fa-check-circle"></i> Place ID vinculado
                   </span>
                 {% else %}
-                  <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-extrabold bg-amber-100 text-amber-800 border border-amber-200">
-                    <i class="fa fa-link-slash"></i> Pendiente de vincular
+                  <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-extrabold bg-amber-100 text-amber-800 border border-amber-200">
+                    <i class="fa fa-link-slash"></i> Pendiente de vincular enlace Google Maps
                   </span>
                 {% endif %}
-                {% if not google_places_live_mode %}
-                  <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-600 border border-slate-200" title="Agrega GOOGLE_PLACES_API_KEY en el servidor para extracción en vivo">
-                    <i class="fa fa-flask"></i> Modo Simulación
+                {% if google_places_live_mode %}
+                  <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-blue-100 text-blue-800 border border-blue-200">
+                    <i class="fa fa-plug-circle-check"></i> Google Places API activa (Backend seguro)
                   </span>
                 {% endif %}
               </div>
-              <p class="text-xs text-slate-500 mt-0.5">
-                Pega el enlace de Google Maps de tu local (<code class="text-[11px] bg-white px-1.5 py-0.5 rounded border border-slate-200">maps.app.goo.gl/...</code> o <code class="text-[11px] bg-white px-1.5 py-0.5 rounded border border-slate-200">google.com/maps/place/...</code>) para extraer automáticamente tus últimas reseñas.
+              <p class="text-xs text-slate-500 mt-1">
+                Pega el enlace exacto de Google Maps de tu local (<code class="text-[11px] bg-white px-1.5 py-0.5 rounded border border-slate-200">maps.app.goo.gl/...</code> o <code class="text-[11px] bg-white px-1.5 py-0.5 rounded border border-slate-200">google.com/maps/place/...</code>) para verificar su Place ID y extraer tus reseñas reales sin mezclarlas con encuestas QR.
               </p>
             </div>
           </div>
@@ -1639,506 +1748,390 @@
             <input
               type="url"
               name="google_maps_url"
-              placeholder="https://maps.app.goo.gl/... (o vacío para re-sincronizar)"
+              placeholder="https://maps.app.goo.gl/... (o vacío para re-sincronizar Place ID)"
               class="form-input text-xs !bg-white rounded-xl py-2.5 px-3.5 border border-slate-200 flex-1"
             />
-            <button type="submit" data-loading-text="Conectando con Google…" class="btn-primary !py-2.5 !px-4 text-xs font-bold whitespace-nowrap justify-center shrink-0">
+            <button type="submit" data-loading-text="Consultando Google Places API…" class="btn-primary !py-2.5 !px-4 text-xs font-bold whitespace-nowrap justify-center shrink-0">
               <i class="fa fa-rotate"></i>
-              {% if google_local_activo and google_local_activo.google_place_id %}Conectar / Sincronizar{% else %}Conectar y Extraer{% endif %}
+              {% if google_local_activo and google_local_activo.google_place_id %}Sincronizar{% else %}Conectar y Verificar{% endif %}
             </button>
           </form>
         </div>
+
+        {# VERIFICACIÓN EXPLÍCITA DEL LUGAR (PLACE ID) #}
+        {% if google_place_verificado %}
+        <div class="p-3.5 rounded-xl bg-white/90 border border-emerald-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+          <div class="space-y-0.5">
+            <div class="font-extrabold text-slate-900 flex items-center gap-1.5">
+              <i class="fa fa-location-dot text-emerald-600"></i>
+              Lugar verificado en Google Maps:
+              <span class="text-emerald-800">{{ google_place_verificado.nombre_google|default:google_place_verificado.local_nombre }}</span>
+            </div>
+            {% if google_place_verificado.direccion_google %}
+            <div class="text-slate-600">Dirección oficial Google: <b>{{ google_place_verificado.direccion_google }}</b></div>
+            {% endif %}
+          </div>
+          <div class="flex flex-wrap items-center gap-2 shrink-0">
+            <span class="font-mono text-[11px] bg-slate-100 text-slate-700 px-2.5 py-1 rounded-lg border border-slate-200">
+              Place ID: {{ google_place_verificado.place_id }}
+            </span>
+            {% if google_place_verificado.fecha_captura %}
+            <span class="text-[11px] text-slate-500">Sync: {{ google_place_verificado.fecha_captura|date:"d/m/Y H:i" }}</span>
+            {% endif %}
+          </div>
+        </div>
+        {% endif %}
       </div>
 
-      {# ================= 2. CONTENEDOR PRINCIPAL: 2 GRANDES COLUMNAS (60% / 40%) ================= #}
+      {# BANNER DE ERROR REAL DE LA API (NUNCA REEMPLAZADO POR DATOS INVENTADOS) #}
+      {% if google_api_error %}
+      <div class="rounded-2xl p-4 bg-rose-50 border border-rose-200 text-rose-900 flex items-start gap-3 shadow-2xs">
+        <i class="fa fa-triangle-exclamation text-rose-600 text-lg mt-0.5"></i>
+        <div class="text-xs sm:text-sm space-y-1">
+          <div class="font-extrabold">Error al consultar Google Places API</div>
+          <p class="text-rose-800 leading-relaxed">{{ google_api_error }}</p>
+        </div>
+      </div>
+      {% endif %}
+
+      {# AVISO EXPLÍCITO DE MUESTRA PARCIAL DE LA API DE GOOGLE #}
+      {% if google_tiene_datos and google_es_muestra_parcial %}
+      <div class="rounded-2xl p-4 bg-amber-50 border border-amber-200 text-amber-950 flex items-start gap-3 shadow-2xs">
+        <i class="fa fa-circle-info text-amber-600 text-lg mt-0.5"></i>
+        <div class="text-xs sm:text-sm space-y-1">
+          <div class="font-extrabold">Muestra parcial entregada por Google Places API</div>
+          <p class="text-amber-900 leading-relaxed">
+            Google Places API entrega únicamente una muestra parcial de reseñas individuales
+            (<b>{{ google_importadas_total }}</b> reseñas entregadas{% if google_total_oficial %} de <b>{{ google_total_oficial }}</b> opiniones totales registradas en Google Maps{% endif %}).
+            Se muestra la calificación oficial del perfil y las reseñas recibidas, pero <b>no se calculan distribuciones porcentuales, frecuencias ni horas pico</b> sobre la muestra como si fuera el total.
+          </p>
+        </div>
+      </div>
+      {% endif %}
+
+      {% if not google_tiene_datos %}
+      {# ESTADO VACÍO FIDEDIGNO: SIN DATOS MOCK NI VALORES HARDCODEADOS #}
+      <div class="glass-effect rounded-3xl p-10 text-center border border-dashed border-slate-200 space-y-3">
+        <div class="w-14 h-14 mx-auto rounded-2xl bg-slate-100 text-slate-400 flex items-center justify-center text-2xl">
+          <i class="fa-brands fa-google"></i>
+        </div>
+        <h4 class="text-lg font-extrabold text-slate-800">Sin evaluaciones</h4>
+        <p class="text-xs sm:text-sm text-slate-500 max-w-lg mx-auto leading-relaxed">
+          No hay reseñas de Google Maps sincronizadas para el local y período seleccionados. Conecta el enlace oficial de Google Maps de tu local arriba para consultar Google Places API.
+        </p>
+      </div>
+      {% else %}
+
+      {# ================= 2. CONTENEDOR CON DATOS REALES DE GOOGLE MAPS ================= #}
       <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
 
-        {# ========================================================================= #}
-        {#  COLUMNA IZQUIERDA (7 COLS): RATING + ÚLTIMAS RESEÑAS + VALORACIONES P/N  #}
-        {# ========================================================================= #}
-        <div class="lg:col-span-7 space-y-6">
-
-          {# FILA SUPERIOR IZQUIERDA: BOTÓN VERDE RATING + BOTÓN AZUL ÚLTIMAS RESEÑAS #}
+        {# COLUMNA IZQUIERDA (5 COLS): RATING OFICIAL + DISTRIBUCIÓN REAL (SI NO ES MUESTRA PARCIAL) #}
+        <div class="lg:col-span-5 space-y-6">
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            {# Botón / Badge Verde: Rating promedio Google 4/5 #}
-            <div class="rounded-3xl p-5 text-white shadow-lg shadow-emerald-500/25 bg-gradient-to-r from-emerald-500 via-cbgreen to-teal-600 flex flex-col justify-center items-center text-center">
+            {# Rating oficial Google Maps #}
+            <div class="rounded-3xl p-5 text-white shadow-lg shadow-emerald-500/20 bg-gradient-to-r from-emerald-500 via-cbgreen to-teal-600 flex flex-col justify-center items-center text-center">
               <div class="text-xs uppercase tracking-wider font-extrabold text-emerald-100 flex items-center gap-1.5 mb-1">
-                <i class="fa-brands fa-google text-sm"></i> Rating promedio Google
+                <i class="fa-brands fa-google text-sm"></i> Rating Google Maps
               </div>
+              {% if google_rating_promedio is not None %}
               <div class="text-3xl sm:text-4xl font-black tracking-tight flex items-baseline gap-1">
-                <span>{{ google_rating_promedio|default:"4.0" }}</span>
+                <span>{{ google_rating_promedio }}</span>
                 <span class="text-lg font-bold text-emerald-200">/ 5.0</span>
               </div>
               <div class="text-amber-300 text-sm mt-1 tracking-widest font-bold">{{ google_estrellas }}</div>
+              {% else %}
+              <div class="text-base font-bold py-2">Sin evaluaciones</div>
+              {% endif %}
             </div>
 
-            {# Botón / Badge Azul: Últimas reseñas #}
-            <div class="rounded-3xl p-5 text-white shadow-lg shadow-cbblue/25 bg-gradient-to-r from-cbblue via-blue-600 to-indigo-600 flex flex-col justify-center items-center text-center">
+            {# Conteo oficial vs entregadas por API #}
+            <div class="rounded-3xl p-5 text-white shadow-lg shadow-cbblue/20 bg-gradient-to-r from-cbblue via-blue-600 to-indigo-600 flex flex-col justify-center items-center text-center">
               <div class="text-xs uppercase tracking-wider font-extrabold text-blue-100 flex items-center gap-1.5 mb-1">
-                <i class="fa fa-clock-rotate-left text-sm"></i> Feedback Reciente
+                <i class="fa fa-comments text-sm"></i> Opiniones Google Maps
               </div>
-              <div class="text-2xl sm:text-3xl font-black tracking-tight">
-                Últimas Reseñas
+              <div class="text-3xl sm:text-4xl font-black tracking-tight">
+                {{ google_total }}
               </div>
-              <div class="text-[11px] text-blue-100 mt-1 font-semibold flex items-center gap-1">
-                <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse inline-block"></span>
-                2 opiniones más recientes sincronizadas
+              <div class="text-[11px] text-blue-100 mt-1 font-semibold">
+                {% if google_es_muestra_parcial %}
+                  {{ google_rango }} en muestra API (período)
+                {% else %}
+                  {{ google_rango }} reseñas en período
+                {% endif %}
               </div>
             </div>
           </div>
 
-          {# FILA MEDIA IZQUIERDA: ESTRELLAS 20 VALORACIONES TOTALES + TARJETAS ÚLTIMAS 2 RESEÑAS #}
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-
-            {# CAJA BLANCA IZQUIERDA: INDICADOR ESTRELLAS ÚLTIMAS 20 VALORACIONES + BARRAS #}
-            <div class="glass-effect rounded-3xl p-5 border border-slate-100 shadow-sm flex flex-col justify-between space-y-3">
-              <div>
-                <div class="flex items-center gap-1 text-amber-500 text-2xl font-bold">
-                  {{ google_u20_estrellas|default:"★★★★☆" }}
-                </div>
-                <div class="text-xs text-slate-500 mt-1 font-semibold">
-                  sobre <b class="text-slate-800">{{ google_u20_count|default:20 }} reseñas</b> totales en Google
-                </div>
-                <div class="mt-2 text-[11px] font-bold text-amber-600 bg-amber-50 px-2.5 py-1 rounded-xl inline-block border border-amber-200">
-                  <i class="fa fa-sparkles mr-1"></i> {{ google_u20_suma_estrellas|default:0 }} de {{ google_u20_max_estrellas|default:100 }} estrellas ({{ google_u20_pct_estrellas }}%)
-                </div>
-              </div>
-
-              {# BARRAS Y CONTADORES DE ESTRELLAS 5 A 1 #}
-              <div class="space-y-2 pt-2 border-t border-slate-100">
-                {% for row in google_u20_rows %}
-                <div class="flex items-center gap-2">
-                  <span class="w-14 text-amber-500 font-bold text-xs tracking-tight shrink-0">{{ row.estrellas }}</span>
-                  <div class="flex-1 bg-slate-100 h-2 rounded-full overflow-hidden">
-                    <div class="bg-gradient-to-r from-amber-400 to-orange-500 h-full rounded-full transition-all duration-300"
-                         style="width: {{ row.pct }}%"></div>
-                  </div>
-                  <span class="w-5 text-right font-black text-slate-700 text-xs font-mono shrink-0">{{ row.count }}</span>
-                </div>
-                {% endfor %}
-              </div>
+          {% if google_mostrar_estadisticas_completas %}
+          {# DISTRIBUCIÓN DE ESTRELLAS (SOLO CUANDO TENEMOS EL TOTAL DE RESEÑAS, NO MUESTRA PARCIAL) #}
+          <div class="glass-effect rounded-3xl p-5 border border-slate-100 shadow-sm space-y-3">
+            <div class="flex items-center justify-between border-b border-slate-100 pb-2">
+              <h4 class="text-base font-extrabold text-slate-900">Distribución de Estrellas (Google Maps)</h4>
+              <span class="text-xs font-bold text-slate-500">{{ google_rango }} reseñas</span>
             </div>
-
-            {# CAJA DERECHA: LAS 2 ÚLTIMAS RESEÑAS (NPS 1/10, ORIGEN, LOCAL, FECHA Y COMENTARIO) #}
-            <div class="space-y-3 flex flex-col justify-between">
-              {% for res in google_ultimas_2_resenas %}
-              <div class="glass-effect rounded-2xl p-3.5 border border-slate-100 shadow-sm hover:shadow-md transition text-xs space-y-2">
-                <div class="flex flex-wrap items-center justify-between gap-1 pb-1.5 border-b border-slate-100">
-                  <div class="flex items-center gap-1.5 flex-wrap">
-                    {# Indicador NPS #}
-                    <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[10px] font-extrabold
-                      {% if res.nps_categoria == 'Promotor' %}bg-cbgreen-100 text-cbgreen-800 border border-cbgreen-200
-                      {% elif res.nps_categoria == 'Detractor' %}bg-rose-100 text-rose-800 border border-rose-200
-                      {% else %}bg-amber-100 text-amber-800 border border-amber-200{% endif %}">
-                      {{ res.nps_categoria }} NPS {{ res.nps_label }}
-                    </span>
-                    {# Origen #}
-                    <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[10px] font-bold {{ res.origen_badge_cls }} border">
-                      <i class="{{ res.origen_icono }} text-[9px]"></i> {{ res.origen }}
-                    </span>
-                    {# Local #}
-                    <span class="text-[10px] text-slate-500 font-medium">
-                      <i class="fa fa-location-dot text-cbblue text-[9px]"></i> {{ res.local_nombre }}
-                    </span>
-                  </div>
-                  <span class="text-[10px] text-slate-400 font-medium">{{ res.fecha|date:"d/m/Y H:i" }}</span>
+            <div class="space-y-3">
+              {% for row in google_rating_rows %}
+              {% if row.count > 0 %}
+              <div class="space-y-1">
+                <div class="flex items-center justify-between text-base font-bold text-slate-800">
+                  <span class="text-amber-500">{{ row.stars }} estrellas ({{ row.estrellas }})</span>
+                  <span>{{ row.count }} ({{ row.pct }}%)</span>
                 </div>
-
-                <div class="flex items-center justify-between text-[11px]">
-                  <span class="font-bold text-slate-800 truncate max-w-[160px]">{{ res.autor }}</span>
-                  <span class="text-amber-500 font-bold text-[10px]">{{ res.estrellas }}</span>
+                <div class="w-full bg-slate-100 h-3 rounded-full overflow-hidden">
+                  <div class="bg-gradient-to-r from-amber-400 to-orange-500 h-full rounded-full" style="width: {{ row.pct }}%"></div>
                 </div>
-
-                <p class="text-[11px] text-slate-600 leading-relaxed bg-slate-50/80 p-2 rounded-xl border border-slate-100 line-clamp-2">
-                  {% if res.comentario %}"{{ res.comentario }}"{% else %}<span class="text-slate-400 italic">Sin comentario escrito.</span>{% endif %}
-                </p>
               </div>
-              {% empty %}
-              <div class="glass-effect rounded-2xl p-6 text-center border border-dashed border-slate-200 text-slate-400 text-xs">
-                Sin reseñas registradas aún
-              </div>
+              {% endif %}
               {% endfor %}
             </div>
-
           </div>
 
-          {# FILA INFERIOR IZQUIERDA: 2 PEQUEÑOS ESPACIOS SOBRE VALORACIONES POSITIVAS Y NEGATIVAS #}
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-
-            {# MÓDULO VALORACIONES POSITIVAS #}
-            <div class="glass-effect rounded-3xl p-5 border border-emerald-100/90 shadow-sm bg-gradient-to-br from-white via-white to-emerald-50/30 space-y-3">
-              <div class="flex items-center justify-between pb-2 border-b border-emerald-100/60">
-                <div class="flex items-center gap-1.5">
-                  <span class="w-6 h-6 rounded-lg bg-emerald-100 text-emerald-700 flex items-center justify-center text-xs"><i class="fa fa-thumbs-up"></i></span>
-                  <h4 class="text-xs font-black uppercase tracking-wide text-emerald-800">Valoraciones positivas</h4>
+          {# FRECUENCIA TEMPORAL REAL (SOLO CUANDO NO ES MUESTRA PARCIAL) #}
+          {% if google_analisis_latencia %}
+          <div class="glass-effect rounded-3xl p-5 border border-slate-100 shadow-sm space-y-4">
+            <div class="border-b border-slate-100 pb-2">
+              <h4 class="text-base font-extrabold text-slate-900">Frecuencia Temporal (Google Maps)</h4>
+            </div>
+            <div class="grid grid-cols-2 gap-3 text-xs">
+              <div class="bg-white p-3 rounded-2xl border border-slate-100">
+                <div class="text-[10px] font-bold uppercase text-slate-400">Tiempo medio entre reseñas</div>
+                <div class="text-lg font-black text-slate-900 mt-1">
+                  {% if google_analisis_latencia.promedio_minutos is not None %}{{ google_analisis_latencia.promedio_minutos|floatformat:0 }} min{% else %}Sin intervalos{% endif %}
                 </div>
-                <span class="text-xs font-black text-emerald-700 bg-emerald-100/80 px-2 py-0.5 rounded-full">
-                  {{ google_positivas_count }} ({{ google_positivas_pct }}%)
-                </span>
               </div>
-
-              {# MINI GRILLA TEMÁTICAS POSITIVAS #}
-              <div class="grid grid-cols-2 gap-2 text-xs">
-                {% for dim in google_rubro_dimensiones %}
-                <div class="bg-white/80 p-2 rounded-xl border border-slate-100 shadow-2xs">
-                  <div class="flex items-center justify-between text-[10px] text-slate-500 font-bold mb-0.5">
-                    <span class="truncate">{{ dim.nombre }}</span>
-                    <i class="fa {{ dim.icono }} text-{{ dim.color }}-600 text-[10px]"></i>
-                  </div>
-                  <div class="text-sm font-black text-emerald-700">+{{ dim.pos }}</div>
-                  <div class="text-[9px] text-emerald-600 font-semibold">{{ dim.pct_pos }}% pos</div>
-                </div>
-                {% endfor %}
+              <div class="bg-white p-3 rounded-2xl border border-slate-100">
+                <div class="text-[10px] font-bold uppercase text-slate-400">Promedio diario (30d)</div>
+                <div class="text-lg font-black text-emerald-700 mt-1">{{ google_analisis_latencia.respuestas_dia_30d }}</div>
               </div>
-
-              {# MINI RANKING DIMENSIONES #}
-              <div class="space-y-1.5 pt-1">
-                <span class="text-[9px] font-extrabold uppercase text-slate-400 block tracking-tight">Ranking general dimensiones</span>
-                {% for dim in google_rubro_dimensiones %}
-                <div>
-                  <div class="flex justify-between text-[10px] font-semibold text-slate-600 mb-0.5">
-                    <span class="truncate max-w-[130px]">{{ dim.nombre }}</span>
-                    <span class="font-mono text-emerald-700"><b>{{ dim.pos }}</b> pos. ({{ dim.pct_pos }}%)</span>
-                  </div>
-                  <div class="h-1.5 w-full rounded-full bg-slate-100 overflow-hidden">
-                    <div class="h-full rounded-full bg-emerald-500" style="width: {{ dim.pct_pos }}%"></div>
-                  </div>
-                </div>
-                {% endfor %}
+              <div class="bg-amber-50/70 p-3 rounded-2xl border border-amber-100">
+                <div class="text-[10px] font-bold uppercase text-amber-800">Hora con más reseñas</div>
+                <div class="text-lg font-black text-amber-700 mt-1">{{ google_analisis_latencia.pico_hora_label|default:"—" }}</div>
+              </div>
+              <div class="bg-purple-50/70 p-3 rounded-2xl border border-purple-100">
+                <div class="text-[10px] font-bold uppercase text-purple-800">Día con más reseñas</div>
+                <div class="text-lg font-black text-purple-700 mt-1">{{ google_analisis_latencia.pico_dia_largo|default:"—" }}</div>
               </div>
             </div>
 
-            {# MÓDULO VALORACIONES NEGATIVAS #}
-            <div class="glass-effect rounded-3xl p-5 border border-rose-100/90 shadow-sm bg-gradient-to-br from-white via-white to-rose-50/30 space-y-3">
-              <div class="flex items-center justify-between pb-2 border-b border-rose-100/60">
-                <div class="flex items-center gap-1.5">
-                  <span class="w-6 h-6 rounded-lg bg-rose-100 text-rose-700 flex items-center justify-center text-xs"><i class="fa fa-thumbs-down"></i></span>
-                  <h4 class="text-xs font-black uppercase tracking-wide text-rose-800">Valoraciones negativas</h4>
+            {% if google_dist_dias %}
+            <div class="space-y-2 pt-2 border-t border-slate-100">
+              <div class="text-sm font-extrabold text-slate-800">Reseñas por día de la semana</div>
+              {% for r in google_dist_dias.rows %}
+              {% if r.count > 0 %}
+              <div>
+                <div class="flex items-center justify-between text-base font-bold text-slate-800 mb-1">
+                  <span>{{ r.label_largo }}</span>
+                  <span>{{ r.count }} reseñas</span>
                 </div>
-                <span class="text-xs font-black text-rose-700 bg-rose-100/80 px-2 py-0.5 rounded-full">
-                  {{ google_negativas_count }} ({{ google_negativas_pct }}%)
-                </span>
-              </div>
-
-              {# MINI GRILLA TEMÁTICAS NEGATIVAS #}
-              <div class="grid grid-cols-2 gap-2 text-xs">
-                {% for dim in google_rubro_dimensiones %}
-                <div class="bg-white/80 p-2 rounded-xl border border-slate-100 shadow-2xs">
-                  <div class="flex items-center justify-between text-[10px] text-slate-500 font-bold mb-0.5">
-                    <span class="truncate">{{ dim.nombre }}</span>
-                    <i class="fa {{ dim.icono }} text-{{ dim.color }}-600 text-[10px]"></i>
-                  </div>
-                  <div class="text-sm font-black text-rose-700">-{{ dim.neg }}</div>
-                  <div class="text-[9px] text-rose-600 font-semibold">{{ dim.pct_neg }}% neg</div>
+                <div class="w-full h-3 bg-slate-100 rounded-full overflow-hidden">
+                  <div class="h-full bg-purple-500 rounded-full" style="width: {{ r.pct }}%"></div>
                 </div>
-                {% endfor %}
               </div>
-
-              {# MINI RANKING DIMENSIONES NEGATIVAS #}
-              <div class="space-y-1.5 pt-1">
-                <span class="text-[9px] font-extrabold uppercase text-slate-400 block tracking-tight">Ranking crítico dimensiones</span>
-                {% for dim in google_rubro_dimensiones %}
-                <div>
-                  <div class="flex justify-between text-[10px] font-semibold text-slate-600 mb-0.5">
-                    <span class="truncate max-w-[130px]">{{ dim.nombre }}</span>
-                    <span class="font-mono text-rose-700"><b>{{ dim.neg }}</b> neg. ({{ dim.pct_neg }}%)</span>
-                  </div>
-                  <div class="h-1.5 w-full rounded-full bg-slate-100 overflow-hidden">
-                    <div class="h-full rounded-full bg-rose-500" style="width: {{ dim.pct_neg }}%"></div>
-                  </div>
-                </div>
-                {% endfor %}
-              </div>
+              {% endif %}
+              {% endfor %}
             </div>
-
+            {% endif %}
           </div>
-
+          {% endif %}
+          {% else %}
+          <div class="glass-effect rounded-3xl p-5 border border-slate-100 shadow-sm space-y-2 text-xs text-slate-600 leading-relaxed">
+            <div class="font-extrabold text-slate-900 text-sm flex items-center gap-2">
+              <i class="fa fa-scale-balanced text-cbblue"></i> Estadísticas sobre muestra desactivadas
+            </div>
+            <p>
+              Para mantener datos 100% fidedignos, no se grafican porcentajes por estrella, tiempos promedio ni categorías supuestas sobre la muestra parcial entregada por la API de Google.
+            </p>
+          </div>
+          {% endif %}
         </div>
 
-        {# ========================================================================= #}
-        {#  COLUMNA DERECHA (5 COLS): DISTRIBUCIÓN SEGÚN TEMA + ANÁLISIS INDICADORES #}
-        {# ========================================================================= #}
-        <div class="lg:col-span-5 space-y-6">
-
-          {# CAJA 1: DISTRIBUCIÓN GENERAL DE LAS VALORACIONES SEGÚN TEMA #}
-          <div class="glass-effect rounded-3xl p-5 sm:p-6 border border-slate-100 shadow-sm space-y-4">
-            <div class="border-b border-slate-100 pb-2">
-              <h3 class="text-sm font-black text-slate-900 tracking-tight">Distribución general de las valoraciones según tema</h3>
-            </div>
-
-            {# 4 INDICADORES: TIEMPO PROMEDIO ENTRE RESPUESTAS / INTERVALOS, RESPUESTAS / DÍA PROMEDIO (30D), HORA PICO Y DÍA PICO SEMANA #}
-            <div class="grid grid-cols-2 gap-2.5">
-              {# 1. Tiempo promedio entre respuestas #}
-              <div class="bg-white/90 p-3 rounded-2xl border border-cbblue-100/80 shadow-2xs">
-                <div class="text-[9px] font-extrabold uppercase text-slate-400 leading-tight">Tiempo promedio entre respuestas</div>
-                <div class="text-xl font-black text-slate-900 mt-1">
-                  {% if google_analisis_latencia.promedio_minutos %}{{ google_analisis_latencia.promedio_minutos|floatformat:0 }} min{% else %}1400 min{% endif %}
+        {# COLUMNA DERECHA (7 COLS): LISTADO ÍNTEGRO DE RESEÑAS GOOGLE MAPS (SIN CATEGORÍAS SUPUESTAS) #}
+        <div class="lg:col-span-7">
+          <div class="glass-effect rounded-3xl p-6 border border-slate-100 shadow-sm space-y-4">
+            <div class="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100">
+              <div>
+                <div class="inline-flex items-center gap-1.5 text-[10px] font-extrabold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-200 mb-1">
+                  <i class="fa-brands fa-google"></i> Fuente: Google Maps
                 </div>
-                <div class="text-[10px] text-slate-500 mt-0.5">
-                  <b>{{ google_analisis_latencia.n_intervalos|default:0 }}</b> intervalos medidos
-                </div>
+                <h3 class="text-lg font-black text-slate-900">Valoraciones y Comentarios de Google Maps</h3>
+                <p class="text-xs text-slate-500">Mostradas tal como las entrega Google Places API, sin categorías asignadas por suposición y separadas de encuestas QR.</p>
               </div>
-
-              {# 2. Respuestas / día promedio (30d) #}
-              <div class="bg-white/90 p-3 rounded-2xl border border-emerald-100/80 shadow-2xs">
-                <div class="text-[9px] font-extrabold uppercase text-slate-400 leading-tight">Respuestas / día promedio</div>
-                <div class="text-xl font-black text-emerald-700 mt-1">
-                  {{ google_analisis_latencia.respuestas_dia_30d|default:"0.23" }}
-                </div>
-                <div class="text-[10px] text-slate-500 mt-0.5">
-                  basado en 30 días
-                </div>
-              </div>
-
-              {# 3. Hora pico #}
-              <div class="bg-amber-50/70 p-3 rounded-2xl border border-amber-100 shadow-2xs">
-                <div class="text-[9px] font-extrabold uppercase text-amber-800 leading-tight">Hora pico</div>
-                <div class="text-xl font-black text-amber-700 mt-1">
-                  {{ google_analisis_latencia.pico_hora|default:"4" }}:00
-                </div>
-                <div class="text-[10px] text-amber-800/80 mt-0.5">
-                  horas de mayor respuesta
-                </div>
-              </div>
-
-              {# 4. Día pico semana #}
-              <div class="bg-purple-50/70 p-3 rounded-2xl border border-purple-100 shadow-2xs">
-                <div class="text-[9px] font-extrabold uppercase text-purple-800 leading-tight">Día pico semana</div>
-                <div class="text-xl font-black text-purple-700 mt-1">
-                  {{ google_analisis_latencia.pico_dia|default:"Lun" }}
-                </div>
-                <div class="text-[10px] text-purple-800/80 mt-0.5">
-                  día con más respuestas
-                </div>
-              </div>
-            </div>
-
-            {# DISTRIBUCIÓN 24 HORAS (LÍNEA / BARRAS HORIZONTALES) #}
-            <div class="space-y-1.5 pt-1">
-              <div class="flex items-center justify-between text-xs font-bold text-slate-700">
-                <span>🕒 Distribución 24 horas</span>
-                <span class="text-[10px] text-slate-400 font-normal">N° respuestas por hora</span>
-              </div>
-              <div class="h-14 flex items-end gap-1 bg-slate-50/80 p-2 rounded-xl border border-slate-100">
-                {% for row in google_dist_horas.rows %}
-                <div class="flex-1 flex flex-col items-center justify-end h-full group" title="{{ row.label }} — {{ row.count }} respuestas">
-                  <div class="w-full rounded-t bg-teal-600 transition-all duration-300"
-                       style="height:{{ row.pct }}%; min-height:{% if row.count > 0 %}4px{% else %}2px{% endif %};"></div>
-                </div>
-                {% endfor %}
-              </div>
-              <div class="flex justify-between text-[9px] text-slate-400 font-mono font-bold px-1 uppercase">
-                <span>00:00</span>
-                <span>06:00</span>
-                <span>12:00</span>
-                <span>18:00</span>
-                <span>23:00</span>
-              </div>
-            </div>
-
-            {# DISTRIBUCIÓN POR DÍA SEMANA (LUN A DOM) #}
-            <div class="space-y-1.5 pt-1">
-              <div class="flex items-center justify-between text-xs font-bold text-slate-700">
-                <span>📅 Distribución por día semana</span>
-                <span class="text-[10px] text-slate-400 font-normal">Lun a Dom</span>
-              </div>
-              <div class="grid grid-cols-7 gap-1 pt-1">
-                {% for r in google_dist_dias.rows %}
-                <div class="flex flex-col items-center justify-end h-16 bg-slate-50/80 p-1 rounded-xl border border-slate-100">
-                  <div class="w-full rounded-t bg-gradient-to-t from-purple-500 to-pink-500 transition-all duration-500"
-                       style="height:{{ r.pct }}%; min-height:{% if r.count > 0 %}5px{% else %}2px{% endif %};"></div>
-                  <span class="text-[9px] font-bold text-slate-600 mt-1 uppercase">{{ r.label|slice:":3" }}</span>
-                </div>
-                {% endfor %}
-              </div>
-            </div>
-          </div>
-
-          {# CAJA 2: ANÁLISIS DE INDICADORES Y DISTRIBUCIÓN DE LAS RESEÑAS (GRÁFICA COMPARATIVA CALIDAD DE PRODUCTO, HIGIENE, ATENCIÓN CON BARRAS POSITIVAS/NEGATIVAS) #}
-          <div class="glass-effect rounded-3xl p-5 sm:p-6 border border-slate-100 shadow-sm space-y-4">
-            <div class="flex items-center justify-between pb-2 border-b border-slate-100">
-              <h3 class="text-sm font-black text-slate-900 tracking-tight">Análisis de indicadores y distribución de las reseñas</h3>
-            </div>
-
-            {# LEYENDA AZUL / VIOLETA (POSITIVA / NEGATIVA) #}
-            <div class="flex items-center justify-center gap-4 text-xs font-bold">
-              <span class="inline-flex items-center gap-1.5 text-blue-600">
-                <span class="w-3 h-3 rounded-full bg-blue-600 inline-block"></span> Positiva
-              </span>
-              <span class="inline-flex items-center gap-1.5 text-purple-600">
-                <span class="w-3 h-3 rounded-full bg-purple-400 inline-block"></span> Negativa
+              <span class="text-xs font-bold px-3 py-1.5 rounded-full bg-slate-100 text-slate-700">
+                {{ google_resenas_tarjetas|length }} reseñas mostradas
               </span>
             </div>
 
-            {# GRÁFICA DE BARRAS HORIZONTALES PARA: CALIDAD DEL PRODUCTO, HIGIENE, ATENCIÓN (+ ESPACIO) #}
-            <div class="space-y-4 pt-2">
-              {% for dim in google_rubro_dimensiones %}
-              <div class="space-y-1.5">
-                <div class="flex justify-between items-center text-xs font-semibold text-slate-700">
-                  <span class="font-bold">{{ dim.nombre }}</span>
-                  <span class="text-[10px] text-slate-500 font-mono">{{ dim.pos }} Pos / {{ dim.neg }} Neg</span>
+            <div class="space-y-3.5 max-h-[680px] overflow-y-auto pr-1">
+              {% for res in google_resenas_tarjetas %}
+              <div class="bg-white/95 rounded-2xl p-4 border border-slate-100 shadow-2xs space-y-2.5">
+                <div class="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-100">
+                  <div class="flex flex-wrap items-center gap-2">
+                    <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg text-xs font-black bg-amber-100 text-amber-900 border border-amber-200">
+                      <i class="fa-brands fa-google"></i> Google Maps
+                    </span>
+                    <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg text-xs font-black bg-slate-100 text-slate-800 border border-slate-200">
+                      {{ res.calificacion }} / 5 · <span class="text-amber-500">{{ res.estrellas }}</span>
+                    </span>
+                    <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-xs font-bold bg-blue-50 text-blue-700 border border-blue-100">
+                      <i class="fa fa-store text-[10px]"></i> {{ res.local_nombre }}
+                    </span>
+                  </div>
+                  <span class="text-xs text-slate-400 font-semibold">{{ res.fecha|date:"d/m/Y H:i" }}</span>
                 </div>
 
-                {# Barra Positiva (Azul) #}
-                <div class="flex items-center gap-2">
-                  <span class="text-[9px] font-bold text-blue-600 w-12 text-right shrink-0">Positiva</span>
-                  <div class="flex-1 h-3.5 bg-slate-100 rounded-lg overflow-hidden">
-                    <div class="h-full bg-blue-600 rounded-lg transition-all duration-500"
-                         style="width: {% if dim.total %}{% widthratio dim.pos dim.total 100 %}{% else %}0{% endif %}%; min-width: {% if dim.pos > 0 %}10px{% else %}0px{% endif %};"></div>
-                  </div>
-                  <span class="text-[10px] font-black text-slate-700 w-6 font-mono text-right shrink-0">{{ dim.pos }}</span>
-                </div>
+                <div class="text-sm font-extrabold text-slate-800">{{ res.autor }}</div>
 
-                {# Barra Negativa (Violeta) #}
-                <div class="flex items-center gap-2">
-                  <span class="text-[9px] font-bold text-purple-600 w-12 text-right shrink-0">Negativa</span>
-                  <div class="flex-1 h-3.5 bg-slate-100 rounded-lg overflow-hidden">
-                    <div class="h-full bg-purple-400 rounded-lg transition-all duration-500"
-                         style="width: {% if dim.total %}{% widthratio dim.neg dim.total 100 %}{% else %}0{% endif %}%; min-width: {% if dim.neg > 0 %}10px{% else %}0px{% endif %};"></div>
-                  </div>
-                  <span class="text-[10px] font-black text-slate-700 w-6 font-mono text-right shrink-0">{{ dim.neg }}</span>
+                <div class="bg-slate-50/90 p-3 rounded-xl border border-slate-100 text-xs sm:text-sm text-slate-700 leading-relaxed">
+                  {% if res.comentario %}"{{ res.comentario }}"{% else %}<span class="text-slate-400 italic">Reseña sin comentario escrito en Google Maps.</span>{% endif %}
                 </div>
               </div>
+              {% empty %}
+              <div class="py-10 text-center text-base font-semibold text-slate-400">Sin evaluaciones en el período seleccionado</div>
               {% endfor %}
             </div>
-
-            {# EJE DE ESCALA NUMÉRICA 0, 1, 2, 3, 4, 5 #}
-            <div class="flex justify-between text-[10px] text-slate-400 font-mono font-bold pt-2 border-t border-slate-100 pl-14 pr-7">
-              <span>0</span>
-              <span>1</span>
-              <span>2</span>
-              <span>3</span>
-              <span>4</span>
-              <span>5+</span>
-            </div>
           </div>
-
         </div>
 
       </div>
+      {% endif %}
 
     </div>
     {% endif %}
 
-        {# ============================================================ #}
-    {#  TAB 4 · ANÁLISIS COMPARATIVO (REDISENADO SEGÚN REQUERIMIENTOS) #}
+    {# ============================================================ #}
+    {#  TAB 4 · ANÁLISIS COMPARATIVO (SOLO DATOS REALES · ETIQUETAS >= 16PX) #}
     {# ============================================================ #}
     {% if tab_actual == 'analisis' %}
-    <div class="animate-fade-up delay-4 mb-10 space-y-8">
+    <div id="analisisComparativoRoot" class="animate-fade-up delay-4 mb-10 space-y-8">
 
-      {# CONTENEDOR SUPERIOR: 3 COLUMNAS (IZQUIERDA INDICADORES, CENTRO COMPARATIVO HISTÓRICO, DERECHA ANÁLISIS POR LOCALES) #}
+      {# CONTENEDOR SUPERIOR: 3 COLUMNAS (IZQUIERDA LOCALES REALES, CENTRO HISTÓRICO REAL, DERECHA COMPARATIVA POR LOCAL) #}
       <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
 
         {# ========================================================================= #}
-        {#  1. COSTADO IZQUIERDO (3 COLS): 4 TARJETAS CON PROMEDIOS CSAT Y NPS      #}
+        {#  1. COSTADO IZQUIERDO (3 COLS): TARJETAS SOLO DE LOCALES REALES           #}
         {# ========================================================================= #}
         <div class="lg:col-span-3 space-y-4">
           <div class="flex items-center justify-between px-1">
             <h3 class="text-xs font-black uppercase tracking-wider text-slate-500">
-              Locales Activos (Máx. 4)
+              Locales Activos ({{ analisis_locales_cards|length }})
             </h3>
-            <span class="text-[10px] font-bold text-slate-400">CSAT / NPS</span>
+            <span class="text-[10px] font-bold text-slate-400">Encuestas QR</span>
           </div>
 
           {% for card in analisis_locales_cards %}
           <div class="glass-effect rounded-2xl p-4 border border-slate-100/90 shadow-sm hover:shadow-md transition-all flex flex-col justify-between space-y-3">
-            {# CABECERA TARJETA: BADGE Y NOMBRE DEL LOCAL #}
             <div class="flex items-center justify-between gap-2 pb-2 border-b border-slate-100">
-              <span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-[10px] font-black uppercase tracking-wider bg-slate-100 text-slate-700">
+              <span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-[10px] font-black uppercase tracking-wider bg-slate-100 text-slate-700 shrink-0">
                 <i class="fa fa-store text-slate-400 text-[9px]"></i> Local {{ card.num }}
               </span>
-              <span class="text-xs font-extrabold text-slate-800 truncate text-right flex-1" title="{{ card.nombre }}">
+              <span class="text-base font-extrabold text-slate-900 leading-snug break-words text-right flex-1">
                 {{ card.nombre }}
               </span>
             </div>
 
-            {# MÉTRICAS: PROMEDIO CSAT Y PROMEDIO NPS EN LA MISMA TARJETA #}
+            {% if card.tiene_qr %}
             <div class="grid grid-cols-2 gap-2 text-center">
               {# CSAT PROMEDIO #}
               <div class="bg-gradient-to-br from-emerald-500/10 via-emerald-500/5 to-transparent border border-emerald-200/60 rounded-xl p-2.5 flex flex-col justify-between">
-                <span class="text-[9px] font-black uppercase tracking-tight text-emerald-800">
-                  CSAT Promedio
+                <span class="text-[10px] font-black uppercase tracking-tight text-emerald-800">
+                  CSAT (QR)
                 </span>
                 <div class="text-2xl font-black text-emerald-600 my-0.5">
-                  {{ card.csat_escala_5|floatformat:1 }}
-                  <span class="text-[10px] font-bold text-emerald-500">/5</span>
+                  {% if card.promedio_csat_10 is not None %}{{ card.promedio_csat_10|floatformat:1 }}<span class="text-xs font-bold text-emerald-500">/10</span>{% else %}—{% endif %}
                 </div>
-                <span class="text-[9px] font-extrabold text-emerald-700 bg-emerald-100/70 py-0.5 px-1.5 rounded-md inline-block">
-                  {{ card.csat_pct }}% satisf.
+                <span class="text-[10px] font-extrabold text-emerald-700 bg-emerald-100/70 py-0.5 px-1.5 rounded-md inline-block">
+                  {% if card.csat_pct is not None %}{{ card.csat_pct|floatformat:1 }}% satisf.{% else %}Sin CSAT{% endif %}
                 </span>
               </div>
 
               {# NPS PROMEDIO #}
               <div class="bg-gradient-to-br from-blue-500/10 via-blue-500/5 to-transparent border border-blue-200/60 rounded-xl p-2.5 flex flex-col justify-between">
-                <span class="text-[9px] font-black uppercase tracking-tight text-blue-800">
-                  NPS Promedio
+                <span class="text-[10px] font-black uppercase tracking-tight text-blue-800">
+                  NPS (QR)
                 </span>
                 <div class="text-2xl font-black text-blue-600 my-0.5">
-                  {{ card.promedio_nps|floatformat:1 }}
-                  <span class="text-[10px] font-bold text-blue-500">/10</span>
+                  {% if card.promedio_nps is not None %}{{ card.promedio_nps|floatformat:1 }}<span class="text-xs font-bold text-blue-500">/10</span>{% else %}—{% endif %}
                 </div>
-                <span class="text-[9px] font-extrabold text-blue-700 bg-blue-100/70 py-0.5 px-1.5 rounded-md inline-block">
-                  Score: {% if card.nps_score >= 0 %}+{% endif %}{{ card.nps_score }}
+                <span class="text-[10px] font-extrabold text-blue-700 bg-blue-100/70 py-0.5 px-1.5 rounded-md inline-block">
+                  {% if card.nps_score is not None %}Score: {% if card.nps_score >= 0 %}+{% endif %}{{ card.nps_score }}{% else %}Sin NPS{% endif %}
                 </span>
               </div>
             </div>
-
-            {# PIE DE TARJETA: TOTAL RESPUESTAS Y GOOGLE #}
-            <div class="pt-1.5 border-t border-slate-100/80 flex items-center justify-between text-[10px] text-slate-500 font-medium">
-              <span><i class="fa fa-comment-dots text-slate-400 mr-1"></i>{{ card.total_respuestas }} respuestas</span>
-              <span class="font-extrabold text-amber-500"><i class="fa fa-star mr-0.5"></i>{{ card.google_rating }} Google</span>
+            {% else %}
+            <div class="py-4 text-center text-sm font-bold text-slate-400 bg-slate-50/70 rounded-xl border border-dashed border-slate-200">
+              Sin evaluaciones QR
             </div>
+            {% endif %}
+
+            {# PIE DE TARJETA: TOTAL RESPUESTAS QR Y GOOGLE MAPS SEPARADO #}
+            <div class="pt-1.5 border-t border-slate-100/80 flex flex-wrap items-center justify-between gap-1 text-[11px] text-slate-500 font-medium">
+              <span><i class="fa fa-qrcode text-cbblue mr-1"></i>{{ card.total_respuestas }} resp. QR</span>
+              {% if card.google_rating is not None %}
+                <span class="font-extrabold text-amber-600"><i class="fa-brands fa-google mr-0.5"></i>★ {{ card.google_rating }} Google Maps</span>
+              {% else %}
+                <span class="text-slate-400">Google Maps: Sin evaluaciones</span>
+              {% endif %}
+            </div>
+          </div>
+          {% empty %}
+          <div class="glass-effect rounded-2xl p-6 text-center text-base font-semibold text-slate-400">
+            Sin evaluaciones
           </div>
           {% endfor %}
         </div>
 
         {# ========================================================================= #}
-        {#  2. COSTADO CENTRAL (4 COLS): COMPARATIVO HISTÓRICO CSAT Y NPS           #}
+        {#  2. COSTADO CENTRAL (4 COLS): COMPARATIVO HISTÓRICO REAL CSAT Y NPS       #}
         {# ========================================================================= #}
         <div class="lg:col-span-4 space-y-5">
           <div class="glass-effect rounded-3xl p-5 border border-slate-100 shadow-sm space-y-4">
-            
+
             <div class="flex items-center justify-between border-b border-slate-100 pb-2">
               <div>
-                <h3 class="text-sm font-black text-slate-900 leading-tight">
-                  Comparativo Histórico CSAT y NPS
+                <h3 class="text-base font-black text-slate-900 leading-tight">
+                  Comparativo Histórico CSAT y NPS (QR)
                 </h3>
-                <p class="text-[10px] text-slate-500">Evolución mensual consolidada (Filtro general activo)</p>
+                <p class="text-xs text-slate-500">Solo meses con respuestas reales registradas</p>
               </div>
-              <span class="text-[9px] font-extrabold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 border border-slate-200">
-                12 Meses
-              </span>
             </div>
 
-            {# GRÁFICO 1: COMPARATIVO HISTÓRICO CSAT Y NPS (2 LÍNEAS EN EL MISMO EJE) #}
+            {# GRÁFICO 1: COMPARATIVO HISTÓRICO CSAT Y NPS #}
             <div class="bg-white/95 p-4 rounded-2xl border border-slate-100 shadow-2xs space-y-2">
-              <div class="flex items-center justify-between">
-                <h4 class="text-xs font-extrabold text-slate-800 leading-tight">
-                  Histórico comparado: CSAT y NPS
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <h4 class="text-sm font-extrabold text-slate-800 leading-tight">
+                  Histórico consolidado: CSAT (%) y NPS
                 </h4>
-                <div class="flex items-center gap-2 text-[9px] font-bold">
-                  <span class="text-emerald-600 flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-emerald-500"></span> CSAT (%)</span>
-                  <span class="text-blue-600 flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-blue-600"></span> NPS Score</span>
+                <div class="flex items-center gap-2 text-[11px] font-bold">
+                  <span class="text-emerald-600 flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-full bg-emerald-500"></span> CSAT (%)</span>
+                  <span class="text-blue-600 flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-full bg-blue-600"></span> NPS</span>
                 </div>
               </div>
-              <div class="relative h-48 w-full" style="height: 192px; min-height: 192px;">
+              {% if hist_global_tiene_datos %}
+              <div class="relative w-full" style="height: 230px; min-height: 230px;">
                 <canvas id="chartComparativoHistoricoCsatNps"></canvas>
               </div>
+              {% else %}
+              <div class="py-10 text-center text-base font-semibold text-slate-400">Sin evaluaciones</div>
+              {% endif %}
             </div>
 
             {# GRÁFICO 2: HISTÓRICO INDIVIDUAL (MI LOCAL NPS Y CSAT) #}
             <div class="bg-white/95 p-4 rounded-2xl border border-slate-100 shadow-2xs space-y-2">
-              <div class="flex items-center justify-between">
-                <h4 class="text-xs font-extrabold text-slate-800 leading-tight">
-                  Histórico individual: Mi local (NPS y CSAT)
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <h4 class="text-sm font-extrabold text-slate-800 leading-tight">
+                  Histórico individual: NPS y CSAT
                 </h4>
-                <span class="text-[9px] font-extrabold text-cbblue bg-cbblue-50 px-2 py-0.5 rounded-md border border-cbblue-200/50">
-                  {{ local_seleccionado_nombre|default:"Mi Local" }}
+                <span class="text-xs font-extrabold text-cbblue bg-cbblue-50 px-2.5 py-0.5 rounded-md border border-cbblue-200/50">
+                  {{ local_seleccionado_nombre }}
                 </span>
               </div>
-              <div class="relative h-48 w-full" style="height: 192px; min-height: 192px;">
+              {% if hist_indiv_tiene_datos %}
+              <div class="relative w-full" style="height: 230px; min-height: 230px;">
                 <canvas id="chartIndividualLocalNpsCsat"></canvas>
               </div>
+              {% else %}
+              <div class="py-10 text-center text-base font-semibold text-slate-400">Sin evaluaciones</div>
+              {% endif %}
             </div>
 
           </div>
@@ -2149,64 +2142,74 @@
         {# ========================================================================= #}
         <div class="lg:col-span-5 space-y-5">
           <div class="glass-effect rounded-3xl p-5 border border-slate-100 shadow-sm space-y-4">
-            
-            <div class="flex items-center justify-between border-b border-slate-100 pb-2">
+
+            <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2">
               <div>
-                <h3 class="text-sm font-black text-slate-900 leading-tight">
+                <h3 class="text-base font-black text-slate-900 leading-tight">
                   Análisis de locales
                 </h3>
-                <p class="text-[10px] text-slate-500">Métricas comparativas entre locales y benchmark</p>
+                <p class="text-xs text-slate-500">Comparativa entre locales con evaluaciones reales</p>
               </div>
-              <span class="text-[9px] font-extrabold px-2 py-0.5 rounded-full bg-purple-50 text-purple-700 border border-purple-200">
-                Rubro: {{ google_rubro_nombre|default:benchmark_rubro_nombre }}
+              <span class="text-xs font-extrabold px-2.5 py-0.5 rounded-full bg-purple-50 text-purple-700 border border-purple-200">
+                Rubro: {{ benchmark_rubro_nombre }}
               </span>
             </div>
 
-            {# FILA SUPERIOR DERECHA: 2 GRÁFICOS DE BARRA #}
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              {# Gráfico 1: CSAT comparativo por local #}
-              <div class="bg-white/95 p-3 rounded-2xl border border-slate-100 shadow-2xs space-y-1">
-                <h5 class="text-[11px] font-extrabold text-slate-800 text-center">CSAT comparativo por local</h5>
-                <div class="relative h-40 w-full" style="height: 160px; min-height: 160px;">
+            <div class="grid grid-cols-1 gap-4">
+              {# Gráfico 3: CSAT comparativo por local (QR) #}
+              <div class="bg-white/95 p-4 rounded-2xl border border-slate-100 shadow-2xs space-y-2">
+                <h5 class="text-sm font-extrabold text-slate-800">CSAT comparativo por local (% · QR)</h5>
+                {% if chart_locales_qr_tiene_datos %}
+                <div id="wrapChartCSATPorLocal" class="relative w-full" style="min-height: 150px;">
                   <canvas id="chartCSATPorLocal"></canvas>
                 </div>
+                {% else %}
+                <div class="py-6 text-center text-base font-semibold text-slate-400">Sin evaluaciones</div>
+                {% endif %}
               </div>
 
-              {# Gráfico 2: NPS comparativo por local #}
-              <div class="bg-white/95 p-3 rounded-2xl border border-slate-100 shadow-2xs space-y-1">
-                <h5 class="text-[11px] font-extrabold text-slate-800 text-center">NPS comparativo por local</h5>
-                <div class="relative h-40 w-full" style="height: 160px; min-height: 160px;">
+              {# Gráfico 4: NPS comparativo por local (QR) #}
+              <div class="bg-white/95 p-4 rounded-2xl border border-slate-100 shadow-2xs space-y-2">
+                <h5 class="text-sm font-extrabold text-slate-800">NPS comparativo por local (Score · QR)</h5>
+                {% if chart_locales_qr_tiene_datos %}
+                <div id="wrapChartNPSPorLocal" class="relative w-full" style="min-height: 150px;">
                   <canvas id="chartNPSPorLocal"></canvas>
                 </div>
+                {% else %}
+                <div class="py-6 text-center text-base font-semibold text-slate-400">Sin evaluaciones</div>
+                {% endif %}
               </div>
-            </div>
 
-            {# FILA INFERIOR DERECHA: 2 GRÁFICOS DE BARRA #}
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
-              {# Gráfico 3: Promedio mensual de puntaje Google #}
-              <div class="bg-white/95 p-3 rounded-2xl border border-slate-100 shadow-2xs space-y-1">
-                <h5 class="text-[10px] font-extrabold text-slate-800 text-center leading-tight">
-                  Promedio mensual puntaje Google
-                </h5>
-                <div class="relative h-40 w-full" style="height: 160px; min-height: 160px;">
+              {# Gráfico 5: Puntaje oficial Google Maps por local (separado de QR) #}
+              <div class="bg-white/95 p-4 rounded-2xl border border-slate-100 shadow-2xs space-y-2">
+                <div class="flex items-center justify-between gap-2">
+                  <h5 class="text-sm font-extrabold text-slate-800">Calificación por local (Google Maps)</h5>
+                  <span class="text-[11px] font-bold px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200">Google Maps</span>
+                </div>
+                {% if chart_locales_google_tiene_datos %}
+                <div id="wrapChartGooglePorLocal" class="relative w-full" style="min-height: 150px;">
                   <canvas id="chartGooglePorLocal"></canvas>
                 </div>
-                <div class="text-[9px] text-slate-400 text-center font-medium">*Promedios mensuales</div>
+                {% else %}
+                <div class="py-6 text-center text-base font-semibold text-slate-400">Sin evaluaciones</div>
+                {% endif %}
               </div>
 
-              {# Gráfico 4: Promedio mensual por local de CSAT, NPS y Google vs Rubro #}
-              <div class="bg-white/95 p-3 rounded-2xl border border-slate-100 shadow-2xs space-y-1">
-                <div class="flex justify-center mb-0.5">
-                  <span class="text-[9px] font-black uppercase tracking-wider px-2 py-0.5 rounded-md bg-purple-100 text-purple-800 border border-purple-200">
-                    Promedios mensuales por local
-                  </span>
+              {# Gráfico 6: CSAT y NPS vs Rubro (solo cuando >= 2 locales del rubro tienen encuestas QR) #}
+              <div class="bg-white/95 p-4 rounded-2xl border border-slate-100 shadow-2xs space-y-2">
+                <div class="flex items-center justify-between gap-2">
+                  <h5 class="text-sm font-extrabold text-slate-800">CSAT (%) y NPS vs Rubro (QR)</h5>
+                  <span class="text-[11px] font-bold px-2 py-0.5 rounded bg-purple-50 text-purple-800 border border-purple-200">Benchmark QR</span>
                 </div>
-                <h5 class="text-[10px] font-extrabold text-slate-800 text-center leading-tight">
-                  CSAT, NPS y Google vs Rubro
-                </h5>
-                <div class="relative h-40 w-full" style="height: 160px; min-height: 160px;">
+                {% if chart_vs_rubro_activo %}
+                <div id="wrapChartVsRubro" class="relative w-full" style="min-height: 190px;">
                   <canvas id="chartGoogleCsatNpsVsRubro"></canvas>
                 </div>
+                {% else %}
+                <div class="py-6 text-center text-sm font-semibold text-slate-400">
+                  Sin evaluaciones suficientes en el rubro (requiere al menos 2 locales activos con encuestas QR en {{ benchmark_rubro_nombre }})
+                </div>
+                {% endif %}
               </div>
             </div>
 
@@ -2216,107 +2219,115 @@
       </div>
 
       {# ========================================================================= #}
-      {#  VISTA DE ABAJO: TÓPICOS POTENCIADOS Y RANKING SEGÚN ÁREA DE VALORACIÓN   #}
+      {#  VISTA DE ABAJO: MOTIVOS EVALUADOS EN QR Y RANKING POR CATEGORÍA          #}
       {# ========================================================================= #}
       <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
 
-        {# ------------------------------------------------------------------------- #}
-        {#  ZONA INFERIOR IZQUIERDA (6 COLS): 2 GRÁFICOS DE BARRAS ACOSTADOS        #}
-        {#  1. Reseñas positivas agrupadas según tópico potenciado                  #}
-        {#  2. Reseñas negativas agrupadas según tópico                            #}
-        {# ------------------------------------------------------------------------- #}
+        {# ZONA INFERIOR IZQUIERDA (6 COLS): CONTEO DE EVALUACIONES POSITIVAS Y NEGATIVAS POR MOTIVO QR #}
         <div class="lg:col-span-6 space-y-5">
           <div class="glass-effect rounded-3xl p-5 border border-slate-100 shadow-sm space-y-4">
-            
-            <div class="flex items-center justify-between border-b border-slate-100 pb-2">
+
+            <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2">
               <div>
-                <h3 class="text-sm font-black text-slate-900 leading-tight">
-                  Análisis Consolidado por Tópico ({{ google_rubro_nombre|default:"Rubro" }})
+                <h3 class="text-base font-black text-slate-900 leading-tight">
+                  Evaluaciones por Motivo Seleccionado (Encuestas QR)
                 </h3>
-                <p class="text-[10px] text-slate-500">Menciones positivas vs. negativas consolidando Reseñas Google + Encuestas QR</p>
+                <p class="text-xs text-slate-500">Solo motivos con respuestas reales seleccionadas por los clientes</p>
               </div>
-              <span class="text-[9px] font-extrabold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
-                Barras Horizontales
+              <span class="text-xs font-extrabold px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
+                Encuestas QR
               </span>
             </div>
 
-            {# GRÁFICO 1 INFERIOR: RESEÑAS POSITIVAS AGRUPADAS SEGÚN TÓPICO POTENCIADO #}
+            {# GRÁFICO 7: EVALUACIONES POSITIVAS POR MOTIVO #}
             <div class="bg-white/95 p-4 rounded-2xl border border-slate-100 shadow-2xs space-y-2">
-              <div class="flex items-center justify-between">
-                <h4 class="text-xs font-extrabold text-slate-800 leading-tight flex items-center gap-1.5">
+              <div class="flex items-center justify-between gap-2">
+                <h4 class="text-sm font-extrabold text-slate-800 leading-tight flex items-center gap-1.5">
                   <span class="w-2.5 h-2.5 rounded-full bg-emerald-500"></span>
-                  Reseñas positivas según tópico potenciado
+                  Evaluaciones satisfactorias según motivo (CSAT 7-10)
                 </h4>
-                <span class="text-[9px] font-bold text-emerald-600 bg-emerald-50 px-2 py-0.5 rounded-md">Menciones</span>
+                <span class="text-xs font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-md">Respuestas</span>
               </div>
-              <div class="relative h-44 w-full" style="height: 176px; min-height: 176px;">
+              {% if chart_topicos_pos_tiene_datos %}
+              <div id="wrapChartTopicosPositivos" class="relative w-full" style="min-height: 170px;">
                 <canvas id="chartTopicosPositivos"></canvas>
               </div>
+              {% else %}
+              <div class="py-8 text-center text-base font-semibold text-slate-400">Sin evaluaciones</div>
+              {% endif %}
             </div>
 
-            {# GRÁFICO 2 INFERIOR: RESEÑAS NEGATIVAS AGRUPADAS SEGÚN TÓPICO #}
+            {# GRÁFICO 8: EVALUACIONES NEGATIVAS POR MOTIVO #}
             <div class="bg-white/95 p-4 rounded-2xl border border-slate-100 shadow-2xs space-y-2">
-              <div class="flex items-center justify-between">
-                <h4 class="text-xs font-extrabold text-slate-800 leading-tight flex items-center gap-1.5">
+              <div class="flex items-center justify-between gap-2">
+                <h4 class="text-sm font-extrabold text-slate-800 leading-tight flex items-center gap-1.5">
                   <span class="w-2.5 h-2.5 rounded-full bg-rose-500"></span>
-                  Reseñas negativas según tópico
+                  Evaluaciones insatisfechas según motivo (CSAT 0-4)
                 </h4>
-                <span class="text-[9px] font-bold text-rose-600 bg-rose-50 px-2 py-0.5 rounded-md">Menciones</span>
+                <span class="text-xs font-bold text-rose-700 bg-rose-50 px-2 py-0.5 rounded-md">Respuestas</span>
               </div>
-              <div class="relative h-44 w-full" style="height: 176px; min-height: 176px;">
+              {% if chart_topicos_neg_tiene_datos %}
+              <div id="wrapChartTopicosNegativos" class="relative w-full" style="min-height: 170px;">
                 <canvas id="chartTopicosNegativos"></canvas>
               </div>
+              {% else %}
+              <div class="py-8 text-center text-base font-semibold text-slate-400">Sin evaluaciones</div>
+              {% endif %}
             </div>
 
           </div>
         </div>
 
-        {# ------------------------------------------------------------------------- #}
-        {#  ZONA INFERIOR DERECHA (6 COLS): RANKING SEGÚN ÁREA DE VALORACIONES       #}
-        {#  1. Ranking según área de valoraciones positivas (promedio)              #}
-        {#  2. Ranking según área de valoraciones negativas (promedio)              #}
-        {# ------------------------------------------------------------------------- #}
+        {# ZONA INFERIOR DERECHA (6 COLS): RANKING PORCENTUAL SEGÚN MOTIVO QR #}
         <div class="lg:col-span-6 space-y-5">
           <div class="glass-effect rounded-3xl p-5 border border-slate-100 shadow-sm space-y-4">
-            
-            <div class="flex items-center justify-between border-b border-slate-100 pb-2">
+
+            <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2">
               <div>
-                <h3 class="text-sm font-black text-slate-900 leading-tight">
-                  Ranking de Valoraciones según Área
+                <h3 class="text-base font-black text-slate-900 leading-tight">
+                  Ranking Porcentual según Motivo (Encuestas QR)
                 </h3>
-                <p class="text-[10px] text-slate-500">Promedio porcentual por dimensión evaluada</p>
+                <p class="text-xs text-slate-500">% de satisfacción e insatisfacción dentro de cada motivo evaluado</p>
               </div>
-              <span class="text-[9px] font-extrabold px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200">
-                Promedios por Dimensión
+              <span class="text-xs font-extrabold px-2.5 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200">
+                % sobre motivo
               </span>
             </div>
 
-            {# GRÁFICO 3 INFERIOR: RANKING SEGÚN ÁREA DE VALORACIONES POSITIVAS #}
+            {# GRÁFICO 9: RANKING VALORACIONES POSITIVAS (%) #}
             <div class="bg-white/95 p-4 rounded-2xl border border-slate-100 shadow-2xs space-y-2">
-              <div class="flex items-center justify-between">
-                <h4 class="text-xs font-extrabold text-slate-800 leading-tight flex items-center gap-1.5">
+              <div class="flex items-center justify-between gap-2">
+                <h4 class="text-sm font-extrabold text-slate-800 leading-tight flex items-center gap-1.5">
                   <span class="w-2.5 h-2.5 rounded-full bg-teal-500"></span>
-                  Ranking según área: Valoraciones positivas (% Promedio)
+                  Ranking según motivo: % Satisfactorias
                 </h4>
-                <span class="text-[9px] font-bold text-teal-600 bg-teal-50 px-2 py-0.5 rounded-md">% Satisfacción</span>
+                <span class="text-xs font-bold text-teal-700 bg-teal-50 px-2 py-0.5 rounded-md">% Satisfacción</span>
               </div>
-              <div class="relative h-44 w-full" style="height: 176px; min-height: 176px;">
+              {% if chart_ranking_pos_tiene_datos %}
+              <div id="wrapChartRankingAreasPos" class="relative w-full" style="min-height: 170px;">
                 <canvas id="chartRankingAreasPos"></canvas>
               </div>
+              {% else %}
+              <div class="py-8 text-center text-base font-semibold text-slate-400">Sin evaluaciones</div>
+              {% endif %}
             </div>
 
-            {# GRÁFICO 4 INFERIOR: RANKING SEGÚN ÁREA DE VALORACIONES NEGATIVAS #}
+            {# GRÁFICO 10: RANKING VALORACIONES NEGATIVAS (%) #}
             <div class="bg-white/95 p-4 rounded-2xl border border-slate-100 shadow-2xs space-y-2">
-              <div class="flex items-center justify-between">
-                <h4 class="text-xs font-extrabold text-slate-800 leading-tight flex items-center gap-1.5">
+              <div class="flex items-center justify-between gap-2">
+                <h4 class="text-sm font-extrabold text-slate-800 leading-tight flex items-center gap-1.5">
                   <span class="w-2.5 h-2.5 rounded-full bg-amber-500"></span>
-                  Ranking según área: Valoraciones negativas (% Promedio)
+                  Ranking según motivo: % Insatisfechas
                 </h4>
-                <span class="text-[9px] font-bold text-amber-600 bg-amber-50 px-2 py-0.5 rounded-md">% Insatisfacción</span>
+                <span class="text-xs font-bold text-amber-700 bg-amber-50 px-2 py-0.5 rounded-md">% Insatisfacción</span>
               </div>
-              <div class="relative h-44 w-full" style="height: 176px; min-height: 176px;">
+              {% if chart_ranking_neg_tiene_datos %}
+              <div id="wrapChartRankingAreasNeg" class="relative w-full" style="min-height: 170px;">
                 <canvas id="chartRankingAreasNeg"></canvas>
               </div>
+              {% else %}
+              <div class="py-8 text-center text-base font-semibold text-slate-400">Sin evaluaciones</div>
+              {% endif %}
             </div>
 
           </div>
@@ -2326,43 +2337,80 @@
 
     </div>
 
-    {# SCRIPTS PARA GRÁFICOS CHART.JS DE ANÁLISIS COMPARATIVO #}
+    {# SCRIPTS PARA GRÁFICOS CHART.JS DE ANÁLISIS COMPARATIVO (ETIQUETAS >= 16PX SIN RECORTE NI SUPERPOSICIÓN) #}
     <script>
+    window.wrapChartLabel16 = function(label, maxChars) {
+      const text = String(label || '').trim();
+      const limit = maxChars || (window.innerWidth < 640 ? 14 : 20);
+      if (text.length <= limit) return text;
+      const words = text.split(/\s+/);
+      const lines = [];
+      let current = '';
+      words.forEach(function(word) {
+        if (!current) {
+          current = word;
+        } else if ((current + ' ' + word).length <= limit) {
+          current += ' ' + word;
+        } else {
+          lines.push(current);
+          current = word;
+        }
+      });
+      if (current) lines.push(current);
+      return lines.length > 1 ? lines : text;
+    };
+
+    window.setHorizontalChartHeight = function(wrapperId, wrappedLabels, baseRowPx) {
+      const wrap = document.getElementById(wrapperId);
+      if (!wrap || !Array.isArray(wrappedLabels)) return;
+      const rowPx = baseRowPx || 64;
+      let totalLines = 0;
+      wrappedLabels.forEach(function(item) {
+        totalLines += Array.isArray(item) ? item.length : 1;
+      });
+      const extraLines = Math.max(0, totalLines - wrappedLabels.length);
+      const h = Math.max(150, wrappedLabels.length * rowPx + extraLines * 22 + 44);
+      wrap.style.height = h + 'px';
+      wrap.style.minHeight = h + 'px';
+    };
+
     window.initAnalisisCharts = function() {
       if (typeof Chart === 'undefined') return;
 
-      const labelsMeses = {{ google_history_labels|safe }};
-      const localesLabels = {{ chart_locales_labels|safe }};
+      const labelFont16 = { size: 16, weight: '700', family: "'Inter', system-ui, sans-serif" };
+      const valueFont13 = { size: 13, weight: '600', family: "'Inter', system-ui, sans-serif" };
+      const legendFont13 = { size: 13, weight: '700', family: "'Inter', system-ui, sans-serif" };
 
-      // 1. Histórico comparado: CSAT y NPS como 2 líneas en un mismo gráfico con ejes duales
+      // 1. Histórico consolidado: CSAT y NPS (solo meses reales)
       const ctxCompCsatNps = document.getElementById('chartComparativoHistoricoCsatNps');
       if (ctxCompCsatNps) {
         if (Chart.getChart(ctxCompCsatNps)) Chart.getChart(ctxCompCsatNps).destroy();
+        const histGlobalLabels = ({{ nps_history_labels|safe }}).map(function(l) { return window.wrapChartLabel16(l, 12); });
         new Chart(ctxCompCsatNps, {
           type: 'line',
           data: {
-            labels: labelsMeses,
+            labels: histGlobalLabels,
             datasets: [
               {
-                label: 'CSAT Promedio (%)',
+                label: 'CSAT (%)',
                 data: {{ csat_history_local|safe }},
                 borderColor: '#10b981',
-                backgroundColor: 'rgba(16, 185, 129, 0.08)',
-                borderWidth: 2.5,
-                tension: 0.35,
+                backgroundColor: 'rgba(16, 185, 129, 0.12)',
+                borderWidth: 3,
+                tension: 0.3,
                 fill: true,
-                pointRadius: 2.5,
+                pointRadius: 5,
                 yAxisID: 'yCsat'
               },
               {
                 label: 'NPS Score',
                 data: {{ nps_history_local|safe }},
                 borderColor: '#2563eb',
-                backgroundColor: 'rgba(37, 99, 235, 0.08)',
-                borderWidth: 2.5,
-                tension: 0.35,
+                backgroundColor: 'rgba(37, 99, 235, 0.10)',
+                borderWidth: 3,
+                tension: 0.3,
                 fill: true,
-                pointRadius: 2.5,
+                pointRadius: 5,
                 yAxisID: 'yNps'
               }
             ]
@@ -2370,28 +2418,29 @@
           options: {
             responsive: true,
             maintainAspectRatio: false,
+            layout: { padding: { top: 8, right: 8, bottom: 4, left: 4 } },
             plugins: {
-              legend: { position: 'bottom', labels: { boxWidth: 10, font: { size: 9 } } }
+              legend: { position: 'bottom', labels: { boxWidth: 12, font: legendFont13 } }
             },
             scales: {
               yCsat: {
                 type: 'linear',
                 position: 'left',
-                min: 40,
+                min: 0,
                 max: 100,
-                title: { display: true, text: 'CSAT %', font: { size: 8 } },
-                ticks: { font: { size: 8 } }
+                ticks: { font: valueFont13, color: '#059669' }
               },
               yNps: {
                 type: 'linear',
                 position: 'right',
-                min: -20,
+                min: -100,
                 max: 100,
                 grid: { drawOnChartArea: false },
-                title: { display: true, text: 'NPS Score', font: { size: 8 } },
-                ticks: { font: { size: 8 } }
+                ticks: { font: valueFont13, color: '#2563eb' }
               },
-              x: { ticks: { font: { size: 8 } } }
+              x: {
+                ticks: { font: labelFont16, color: '#0f172a', maxRotation: 0, minRotation: 0, autoSkip: true }
+              }
             }
           }
         });
@@ -2400,29 +2449,31 @@
       // 2. Histórico individual: Mi local (NPS y CSAT)
       const ctxIndivLocal = document.getElementById('chartIndividualLocalNpsCsat');
       if (ctxIndivLocal) {
+        if (Chart.getChart(ctxIndivLocal)) Chart.getChart(ctxIndivLocal).destroy();
+        const histIndivLabels = ({{ hist_indiv_labels|safe }}).map(function(l) { return window.wrapChartLabel16(l, 12); });
         new Chart(ctxIndivLocal, {
           type: 'line',
           data: {
-            labels: labelsMeses,
+            labels: histIndivLabels,
             datasets: [
               {
                 label: 'CSAT Mi Local (%)',
                 data: {{ csat_history_individual|safe }},
                 borderColor: '#10b981',
-                borderWidth: 2.5,
-                tension: 0.35,
+                borderWidth: 3,
+                tension: 0.3,
                 fill: false,
-                pointRadius: 3,
+                pointRadius: 5,
                 yAxisID: 'yCsat'
               },
               {
-                label: 'NPS Mi Local (Score)',
+                label: 'NPS Mi Local',
                 data: {{ nps_history_individual|safe }},
                 borderColor: '#0284c7',
-                borderWidth: 2.5,
-                tension: 0.35,
+                borderWidth: 3,
+                tension: 0.3,
                 fill: false,
-                pointRadius: 3,
+                pointRadius: 5,
                 yAxisID: 'yNps'
               }
             ]
@@ -2430,250 +2481,316 @@
           options: {
             responsive: true,
             maintainAspectRatio: false,
+            layout: { padding: { top: 8, right: 8, bottom: 4, left: 4 } },
             plugins: {
-              legend: { position: 'bottom', labels: { boxWidth: 10, font: { size: 9 } } }
+              legend: { position: 'bottom', labels: { boxWidth: 12, font: legendFont13 } }
             },
             scales: {
               yCsat: {
                 type: 'linear',
                 position: 'left',
-                min: 40,
+                min: 0,
                 max: 100,
-                ticks: { font: { size: 8 } }
+                ticks: { font: valueFont13, color: '#059669' }
               },
               yNps: {
                 type: 'linear',
                 position: 'right',
-                min: -20,
+                min: -100,
                 max: 100,
                 grid: { drawOnChartArea: false },
-                ticks: { font: { size: 8 } }
+                ticks: { font: valueFont13, color: '#0284c7' }
               },
-              x: { ticks: { font: { size: 8 } } }
+              x: {
+                ticks: { font: labelFont16, color: '#0f172a', maxRotation: 0, minRotation: 0, autoSkip: true }
+              }
             }
           }
         });
       }
 
-      // 3. CSAT comparativo por local (Barras)
+      // 3. CSAT comparativo por local (Barras horizontales · Etiquetas >= 16px)
       const ctxCsatLoc = document.getElementById('chartCSATPorLocal');
       if (ctxCsatLoc) {
+        if (Chart.getChart(ctxCsatLoc)) Chart.getChart(ctxCsatLoc).destroy();
+        const locQrLabels = ({{ chart_locales_labels|safe }}).map(function(l) { return window.wrapChartLabel16(l); });
+        window.setHorizontalChartHeight('wrapChartCSATPorLocal', locQrLabels, 64);
         new Chart(ctxCsatLoc, {
           type: 'bar',
           data: {
-            labels: localesLabels,
+            labels: locQrLabels,
             datasets: [{
-              label: 'CSAT %',
+              label: 'CSAT (%)',
               data: {{ chart_locales_csat|safe }},
               backgroundColor: '#10b981',
-              borderRadius: 5
+              borderRadius: 6,
+              maxBarThickness: 34
             }]
           },
           options: {
+            indexAxis: 'y',
             responsive: true,
             maintainAspectRatio: false,
+            layout: { padding: { left: 4, right: 16, top: 6, bottom: 6 } },
             plugins: { legend: { display: false } },
             scales: {
-              y: { min: 0, max: 100, ticks: { font: { size: 8 } } },
-              x: { ticks: { font: { size: 7 }, maxRotation: 45, minRotation: 45 } }
+              x: { min: 0, max: 100, ticks: { font: valueFont13 } },
+              y: { ticks: { font: labelFont16, color: '#0f172a', autoSkip: false } }
             }
           }
         });
       }
 
-      // 4. NPS comparativo por local (Barras)
+      // 4. NPS comparativo por local (Barras horizontales · Etiquetas >= 16px)
       const ctxNpsLoc = document.getElementById('chartNPSPorLocal');
       if (ctxNpsLoc) {
+        if (Chart.getChart(ctxNpsLoc)) Chart.getChart(ctxNpsLoc).destroy();
+        const locNpsLabels = ({{ chart_locales_labels|safe }}).map(function(l) { return window.wrapChartLabel16(l); });
+        window.setHorizontalChartHeight('wrapChartNPSPorLocal', locNpsLabels, 64);
         new Chart(ctxNpsLoc, {
           type: 'bar',
           data: {
-            labels: localesLabels,
+            labels: locNpsLabels,
             datasets: [{
               label: 'NPS Score',
               data: {{ chart_locales_nps|safe }},
               backgroundColor: '#2563eb',
-              borderRadius: 5
+              borderRadius: 6,
+              maxBarThickness: 34
             }]
           },
           options: {
+            indexAxis: 'y',
             responsive: true,
             maintainAspectRatio: false,
+            layout: { padding: { left: 4, right: 16, top: 6, bottom: 6 } },
             plugins: { legend: { display: false } },
             scales: {
-              y: { min: -20, max: 100, ticks: { font: { size: 8 } } },
-              x: { ticks: { font: { size: 7 }, maxRotation: 45, minRotation: 45 } }
+              x: { min: -100, max: 100, ticks: { font: valueFont13 } },
+              y: { ticks: { font: labelFont16, color: '#0f172a', autoSkip: false } }
             }
           }
         });
       }
 
-      // 5. Promedio mensual de puntaje Google por Local (Barras)
+      // 5. Calificación oficial Google Maps por local (Barras horizontales · Etiquetas >= 16px)
       const ctxGLoc = document.getElementById('chartGooglePorLocal');
       if (ctxGLoc) {
+        if (Chart.getChart(ctxGLoc)) Chart.getChart(ctxGLoc).destroy();
+        const locGoogleLabels = ({{ chart_locales_google_labels|safe }}).map(function(l) { return window.wrapChartLabel16(l); });
+        window.setHorizontalChartHeight('wrapChartGooglePorLocal', locGoogleLabels, 64);
         new Chart(ctxGLoc, {
           type: 'bar',
           data: {
-            labels: localesLabels,
+            labels: locGoogleLabels,
             datasets: [{
-              label: 'Rating Google',
+              label: 'Rating Google Maps (/5)',
               data: {{ chart_locales_google|safe }},
               backgroundColor: '#f59e0b',
-              borderRadius: 5
+              borderRadius: 6,
+              maxBarThickness: 34
             }]
           },
           options: {
+            indexAxis: 'y',
             responsive: true,
             maintainAspectRatio: false,
+            layout: { padding: { left: 4, right: 16, top: 6, bottom: 6 } },
             plugins: { legend: { display: false } },
             scales: {
-              y: { min: 2.0, max: 5.0, ticks: { font: { size: 8 } } },
-              x: { ticks: { font: { size: 7 }, maxRotation: 45, minRotation: 45 } }
+              x: { min: 0, max: 5.0, ticks: { font: valueFont13 } },
+              y: { ticks: { font: labelFont16, color: '#0f172a', autoSkip: false } }
             }
           }
         });
       }
 
-      // 6. Promedio mensual por local de CSAT, NPS y Google vs Rubro
+      // 6. CSAT (%) y NPS vs Rubro (solo datos reales de pares en el rubro, sin Google ni mocks)
       const ctxCompMet = document.getElementById('chartGoogleCsatNpsVsRubro');
       if (ctxCompMet) {
+        if (Chart.getChart(ctxCompMet)) Chart.getChart(ctxCompMet).destroy();
+        const rubroMetricLabels = ['CSAT (%)', 'NPS Score'].map(function(l) { return window.wrapChartLabel16(l); });
+        window.setHorizontalChartHeight('wrapChartVsRubro', rubroMetricLabels, 76);
         new Chart(ctxCompMet, {
           type: 'bar',
           data: {
-            labels: ['Google (/5)', 'CSAT (/10)', 'NPS (Score)'],
+            labels: rubroMetricLabels,
             datasets: [
               {
-                label: 'Mi Local',
-                data: [{{ google_rating_promedio|default:4.5 }}, {{ kpi_csat_felices_pct|default:85 }} / 10, {{ kpi_nps_score|default:65 }}],
+                label: 'Mi Negocio (QR)',
+                data: {{ chart_vs_rubro_mi_local|safe }},
                 backgroundColor: '#2563eb',
-                borderRadius: 5
+                borderRadius: 6,
+                maxBarThickness: 28
               },
               {
-                label: 'Promedio Rubro',
-                data: [4.0, 7.5, 42],
+                label: 'Promedio Rubro (QR)',
+                data: {{ chart_vs_rubro_promedio|safe }},
                 backgroundColor: '#a855f7',
-                borderRadius: 5
+                borderRadius: 6,
+                maxBarThickness: 28
               }
             ]
           },
           options: {
+            indexAxis: 'y',
             responsive: true,
             maintainAspectRatio: false,
-            plugins: { legend: { position: 'bottom', labels: { boxWidth: 10, font: { size: 8 } } } },
+            layout: { padding: { left: 4, right: 16, top: 6, bottom: 6 } },
+            plugins: { legend: { position: 'bottom', labels: { boxWidth: 12, font: legendFont13 } } },
             scales: {
-              y: { min: 0, max: 100, ticks: { font: { size: 8 } } },
-              x: { ticks: { font: { size: 8 } } }
+              x: { min: -100, max: 100, ticks: { font: valueFont13 } },
+              y: { ticks: { font: labelFont16, color: '#0f172a', autoSkip: false } }
             }
           }
         });
       }
 
-      // 7. Reseñas positivas agrupadas según tópico potenciado (Barras acostadas: indexAxis: 'y')
+      // 7. Evaluaciones satisfactorias según motivo QR (Barras horizontales · >= 16px)
       const ctxTopPos = document.getElementById('chartTopicosPositivos');
       if (ctxTopPos) {
+        if (Chart.getChart(ctxTopPos)) Chart.getChart(ctxTopPos).destroy();
+        const topPosLabels = ({{ chart_topicos_pos_labels|safe }}).map(function(l) { return window.wrapChartLabel16(l); });
+        window.setHorizontalChartHeight('wrapChartTopicosPositivos', topPosLabels, 68);
         new Chart(ctxTopPos, {
           type: 'bar',
           data: {
-            labels: {{ chart_topicos_labels|safe }},
+            labels: topPosLabels,
             datasets: [{
-              label: 'Menciones Positivas',
+              label: 'Evaluaciones Satisfactorias',
               data: {{ chart_topicos_pos|safe }},
               backgroundColor: '#10b981',
-              borderRadius: 5
+              borderRadius: 6,
+              maxBarThickness: 34
             }]
           },
           options: {
             indexAxis: 'y',
             responsive: true,
             maintainAspectRatio: false,
+            layout: { padding: { left: 4, right: 16, top: 6, bottom: 6 } },
             plugins: { legend: { display: false } },
             scales: {
-              x: { beginAtZero: true, ticks: { font: { size: 8 } } },
-              y: { ticks: { font: { size: 8 } } }
+              x: { beginAtZero: true, ticks: { precision: 0, font: valueFont13 } },
+              y: { ticks: { font: labelFont16, color: '#0f172a', autoSkip: false } }
             }
           }
         });
       }
 
-      // 8. Reseñas negativas agrupadas según tópico (Barras acostadas: indexAxis: 'y')
+      // 8. Evaluaciones insatisfechas según motivo QR (Barras horizontales · >= 16px)
       const ctxTopNeg = document.getElementById('chartTopicosNegativos');
       if (ctxTopNeg) {
+        if (Chart.getChart(ctxTopNeg)) Chart.getChart(ctxTopNeg).destroy();
+        const topNegLabels = ({{ chart_topicos_neg_labels|safe }}).map(function(l) { return window.wrapChartLabel16(l); });
+        window.setHorizontalChartHeight('wrapChartTopicosNegativos', topNegLabels, 68);
         new Chart(ctxTopNeg, {
           type: 'bar',
           data: {
-            labels: {{ chart_topicos_labels|safe }},
+            labels: topNegLabels,
             datasets: [{
-              label: 'Menciones Negativas',
+              label: 'Evaluaciones Insatisfechas',
               data: {{ chart_topicos_neg|safe }},
               backgroundColor: '#f43f5e',
-              borderRadius: 5
+              borderRadius: 6,
+              maxBarThickness: 34
             }]
           },
           options: {
             indexAxis: 'y',
             responsive: true,
             maintainAspectRatio: false,
+            layout: { padding: { left: 4, right: 16, top: 6, bottom: 6 } },
             plugins: { legend: { display: false } },
             scales: {
-              x: { beginAtZero: true, ticks: { font: { size: 8 } } },
-              y: { ticks: { font: { size: 8 } } }
+              x: { beginAtZero: true, ticks: { precision: 0, font: valueFont13 } },
+              y: { ticks: { font: labelFont16, color: '#0f172a', autoSkip: false } }
             }
           }
         });
       }
 
-      // 9. Ranking según área de valoraciones positivas (Promedio %)
+      // 9. Ranking según motivo: % Satisfactorias (Barras horizontales · >= 16px)
       const ctxRankPos = document.getElementById('chartRankingAreasPos');
       if (ctxRankPos) {
+        if (Chart.getChart(ctxRankPos)) Chart.getChart(ctxRankPos).destroy();
+        const rankPosLabels = ({{ chart_ranking_pos_labels|safe }}).map(function(l) { return window.wrapChartLabel16(l); });
+        window.setHorizontalChartHeight('wrapChartRankingAreasPos', rankPosLabels, 68);
         new Chart(ctxRankPos, {
           type: 'bar',
           data: {
-            labels: {{ chart_ranking_pos_labels|safe }},
+            labels: rankPosLabels,
             datasets: [{
-              label: '% Positivas',
+              label: '% Satisfactorias',
               data: {{ chart_ranking_pos_data|safe }},
               backgroundColor: '#14b8a6',
-              borderRadius: 5
+              borderRadius: 6,
+              maxBarThickness: 34
             }]
           },
           options: {
+            indexAxis: 'y',
             responsive: true,
             maintainAspectRatio: false,
+            layout: { padding: { left: 4, right: 16, top: 6, bottom: 6 } },
             plugins: { legend: { display: false } },
             scales: {
-              y: { min: 0, max: 100, ticks: { font: { size: 8 } } },
-              x: { ticks: { font: { size: 8 } } }
+              x: { min: 0, max: 100, ticks: { font: valueFont13 } },
+              y: { ticks: { font: labelFont16, color: '#0f172a', autoSkip: false } }
             }
           }
         });
       }
 
-      // 10. Ranking según área de valoraciones negativas (Promedio %)
+      // 10. Ranking según motivo: % Insatisfechas (Barras horizontales · >= 16px)
       const ctxRankNeg = document.getElementById('chartRankingAreasNeg');
       if (ctxRankNeg) {
+        if (Chart.getChart(ctxRankNeg)) Chart.getChart(ctxRankNeg).destroy();
+        const rankNegLabels = ({{ chart_ranking_neg_labels|safe }}).map(function(l) { return window.wrapChartLabel16(l); });
+        window.setHorizontalChartHeight('wrapChartRankingAreasNeg', rankNegLabels, 68);
         new Chart(ctxRankNeg, {
           type: 'bar',
           data: {
-            labels: {{ chart_ranking_neg_labels|safe }},
+            labels: rankNegLabels,
             datasets: [{
-              label: '% Negativas',
+              label: '% Insatisfechas',
               data: {{ chart_ranking_neg_data|safe }},
               backgroundColor: '#f59e0b',
-              borderRadius: 5
+              borderRadius: 6,
+              maxBarThickness: 34
             }]
           },
           options: {
+            indexAxis: 'y',
             responsive: true,
             maintainAspectRatio: false,
+            layout: { padding: { left: 4, right: 16, top: 6, bottom: 6 } },
             plugins: { legend: { display: false } },
             scales: {
-              y: { min: 0, max: 100, ticks: { font: { size: 8 } } },
-              x: { ticks: { font: { size: 8 } } }
+              x: { min: 0, max: 100, ticks: { font: valueFont13 } },
+              y: { ticks: { font: labelFont16, color: '#0f172a', autoSkip: false } }
             }
           }
         });
       }
 
     };
+    if (!window._cbAnalisisResizeBound) {
+      window._cbAnalisisResizeBound = true;
+      let _cbResizeTimer = null;
+      let _cbLastIsMobile = window.innerWidth < 640;
+      window.addEventListener('resize', function() {
+        const nowMobile = window.innerWidth < 640;
+        if (nowMobile === _cbLastIsMobile) return;
+        _cbLastIsMobile = nowMobile;
+        clearTimeout(_cbResizeTimer);
+        _cbResizeTimer = setTimeout(function() {
+          if (typeof window.initAnalisisCharts === 'function' && document.getElementById('analisisComparativoRoot')) {
+            window.initAnalisisCharts();
+          }
+        }, 150);
+      });
+    }
     document.addEventListener('DOMContentLoaded', window.initAnalisisCharts);
     if (document.readyState === 'complete' || document.readyState === 'interactive') {
       setTimeout(window.initAnalisisCharts, 10);
@@ -2834,57 +2951,62 @@
               <span class="text-[10px] font-semibold text-slate-400 uppercase tracking-wider hidden sm:inline">Actualizado: {{ benchmark_activo.fecha_generacion|date:"d/m/Y H:i" }}</span>
               {% endif %}
             </div>
-            <div class="grid grid-cols-5 gap-2 sm:gap-3 items-end min-h-[200px] pt-2">
+            <div class="space-y-4 pt-2">
               {% with local_val=benchmark_activo.csat_local prom_val=benchmark_activo.promedio_rubro_csat p25_val=benchmark_activo.csat_p25 p50_val=benchmark_activo.csat_p50 p75_val=benchmark_activo.csat_p75 %}
 
               {# 1 · PROMEDIO LOCAL CSAT #}
-              <div class="flex flex-col items-center justify-end gap-1.5 relative">
-                <div class="text-xs font-black text-cbblue leading-none mb-0.5 z-10">{{ local_val|floatformat:1 }}%</div>
-                <div class="w-full h-[150px] flex items-end justify-center bg-white/60 rounded-xl border border-cbblue-100 p-1.5 overflow-hidden">
-                  <div class="w-8 sm:w-11 rounded-t-lg transition-all duration-500 ease-out bg-gradient-to-t from-cbblue via-cbblue-500 to-cbblue-300 shadow-md"
-                       style="height:{{ local_val|floatformat:0 }}%; min-height:10px;"></div>
+              <div>
+                <div class="flex flex-wrap items-baseline justify-between gap-2 mb-1">
+                  <span class="text-base font-bold text-cbblue leading-snug break-words">Promedio Local ({{ benchmark_activo.local_nombre }})</span>
+                  <span class="text-sm font-black text-cbblue">{{ local_val|floatformat:1 }}%</span>
                 </div>
-                <div class="text-[9px] sm:text-[10px] font-bold uppercase tracking-tight text-cbblue text-center leading-tight">Prom. Local</div>
+                <div class="w-full h-3.5 bg-slate-100 rounded-full overflow-hidden">
+                  <div class="h-full bg-cbblue rounded-full" style="width:{{ local_val }}%; min-width:6px;"></div>
+                </div>
               </div>
 
               {# 2 · PROMEDIO RUBRO CSAT #}
-              <div class="flex flex-col items-center justify-end gap-1.5">
-                <div class="text-xs font-black text-emerald-700 leading-none mb-0.5">{{ prom_val|floatformat:1 }}%</div>
-                <div class="w-full h-[150px] flex items-end justify-center bg-white/60 rounded-xl border border-emerald-100 p-1.5 overflow-hidden">
-                  <div class="w-8 sm:w-11 rounded-t-lg transition-all duration-500 ease-out bg-gradient-to-t from-emerald-500 via-emerald-400 to-emerald-300"
-                       style="height:{{ prom_val|floatformat:0 }}%; min-height:10px;"></div>
+              <div>
+                <div class="flex flex-wrap items-baseline justify-between gap-2 mb-1">
+                  <span class="text-base font-bold text-slate-800 leading-snug break-words">Promedio Rubro</span>
+                  <span class="text-sm font-black text-emerald-700">{{ prom_val|floatformat:1 }}%</span>
                 </div>
-                <div class="text-[9px] sm:text-[10px] font-bold uppercase tracking-tight text-slate-600 text-center leading-tight">Prom. Rubro</div>
+                <div class="w-full h-3.5 bg-slate-100 rounded-full overflow-hidden">
+                  <div class="h-full bg-emerald-500 rounded-full" style="width:{{ prom_val }}%; min-width:6px;"></div>
+                </div>
               </div>
 
               {# 3 · PERCENTIL P25 #}
-              <div class="flex flex-col items-center justify-end gap-1.5">
-                <div class="text-xs font-black text-rose-700 leading-none mb-0.5">{{ p25_val|floatformat:1 }}%</div>
-                <div class="w-full h-[150px] flex items-end justify-center bg-white/60 rounded-xl border border-rose-100 p-1.5 overflow-hidden">
-                  <div class="w-8 sm:w-11 rounded-t-lg transition-all duration-500 ease-out bg-gradient-to-t from-rose-500 via-rose-400 to-rose-300"
-                       style="height:{{ p25_val|floatformat:0 }}%; min-height:10px;"></div>
+              <div>
+                <div class="flex flex-wrap items-baseline justify-between gap-2 mb-1">
+                  <span class="text-base font-bold text-slate-800 leading-snug break-words">Percentil P25</span>
+                  <span class="text-sm font-black text-rose-700">{{ p25_val|floatformat:1 }}%</span>
                 </div>
-                <div class="text-[9px] sm:text-[10px] font-bold uppercase tracking-tight text-slate-600 text-center leading-tight">Percentil P25</div>
+                <div class="w-full h-3.5 bg-slate-100 rounded-full overflow-hidden">
+                  <div class="h-full bg-rose-500 rounded-full" style="width:{{ p25_val }}%; min-width:6px;"></div>
+                </div>
               </div>
 
               {# 4 · MEDIANA P50 #}
-              <div class="flex flex-col items-center justify-end gap-1.5">
-                <div class="text-xs font-black text-slate-700 leading-none mb-0.5">{{ p50_val|floatformat:1 }}%</div>
-                <div class="w-full h-[150px] flex items-end justify-center bg-white/60 rounded-xl border border-slate-200 p-1.5 overflow-hidden">
-                  <div class="w-8 sm:w-11 rounded-t-lg transition-all duration-500 ease-out bg-gradient-to-t from-slate-600 via-slate-500 to-slate-400"
-                       style="height:{{ p50_val|floatformat:0 }}%; min-height:10px;"></div>
+              <div>
+                <div class="flex flex-wrap items-baseline justify-between gap-2 mb-1">
+                  <span class="text-base font-bold text-slate-800 leading-snug break-words">Mediana P50</span>
+                  <span class="text-sm font-black text-slate-700">{{ p50_val|floatformat:1 }}%</span>
                 </div>
-                <div class="text-[9px] sm:text-[10px] font-bold uppercase tracking-tight text-slate-600 text-center leading-tight">Mediana P50</div>
+                <div class="w-full h-3.5 bg-slate-100 rounded-full overflow-hidden">
+                  <div class="h-full bg-slate-600 rounded-full" style="width:{{ p50_val }}%; min-width:6px;"></div>
+                </div>
               </div>
 
               {# 5 · PERCENTIL P75 #}
-              <div class="flex flex-col items-center justify-end gap-1.5">
-                <div class="text-xs font-black text-amber-700 leading-none mb-0.5">{{ p75_val|floatformat:1 }}%</div>
-                <div class="w-full h-[150px] flex items-end justify-center bg-white/60 rounded-xl border border-amber-100 p-1.5 overflow-hidden">
-                  <div class="w-8 sm:w-11 rounded-t-lg transition-all duration-500 ease-out bg-gradient-to-t from-amber-500 via-amber-400 to-amber-300"
-                       style="height:{{ p75_val|floatformat:0 }}%; min-height:10px;"></div>
+              <div>
+                <div class="flex flex-wrap items-baseline justify-between gap-2 mb-1">
+                  <span class="text-base font-bold text-slate-800 leading-snug break-words">Percentil P75</span>
+                  <span class="text-sm font-black text-amber-700">{{ p75_val|floatformat:1 }}%</span>
                 </div>
-                <div class="text-[9px] sm:text-[10px] font-bold uppercase tracking-tight text-slate-600 text-center leading-tight">Percentil P75</div>
+                <div class="w-full h-3.5 bg-slate-100 rounded-full overflow-hidden">
+                  <div class="h-full bg-amber-500 rounded-full" style="width:{{ p75_val }}%; min-width:6px;"></div>
+                </div>
               </div>
 
               {% endwith %}
@@ -2899,19 +3021,20 @@
             <div class="flex flex-col sm:flex-row sm:items-center justify-between p-5 md:px-6 md:py-4 border-b border-slate-100 bg-gradient-to-r from-white/60 to-slate-50/60 gap-2">
               <div>
                 <h3 class="text-lg md:text-xl font-black text-slate-900 mb-0.5">🏁 Top 10 Competidores del Negocio</h3>
-                <p class="text-xs text-slate-500">Nombre, Rating Google, N° de opiniones, Dirección y Rubro · {{ benchmark_activo.local_nombre }}</p>
+                <p class="text-xs text-slate-500">Nombre, Rating Google Maps, N° de opiniones, Dirección y Rubro · {{ benchmark_activo.local_nombre }}</p>
               </div>
               <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-white text-slate-700 font-bold text-[11px] border border-slate-200 shadow-sm self-start sm:self-auto">
-                <i class="fa fa-trophy text-amber-500"></i> Top {{ benchmark_activo.competidores_rows|length }} del Rubro
+                <i class="fa fa-trophy text-amber-500"></i> {{ benchmark_activo.competidores_rows|length }} competidores
               </span>
             </div>
+            {% if benchmark_activo.competidores_rows %}
             <div class="overflow-x-auto flex-1">
               <table class="w-full text-left border-collapse min-w-[620px]">
                 <thead>
                   <tr class="bg-slate-50/80 text-[10px] font-extrabold uppercase tracking-wider text-slate-500 border-b border-slate-100">
                     <th class="px-3 py-3 text-left">#</th>
                     <th class="px-3 py-3 text-left">Nombre Competidor</th>
-                    <th class="px-3 py-3 text-left">Rating Google</th>
+                    <th class="px-3 py-3 text-left">Rating Google Maps</th>
                     <th class="px-3 py-3 text-right">N° de Opiniones</th>
                     <th class="px-3 py-3 text-left">Dirección</th>
                     <th class="px-4 py-3 text-left">Rubro</th>
@@ -2953,6 +3076,11 @@
                 </tbody>
               </table>
             </div>
+            {% else %}
+            <div class="p-10 text-center text-base font-semibold text-slate-400 flex-1 flex items-center justify-center">
+              Sin evaluaciones de competidores registradas
+            </div>
+            {% endif %}
           </div>
         </div>
 
@@ -3029,7 +3157,7 @@
           renderQRForSelectedLocal();
         }
         // 2. Charts si estamos en pestaña analisis
-        if (typeof window.initAnalisisCharts === 'function' && document.getElementById('chartComparativoHistoricoCsatNps')) {
+        if (typeof window.initAnalisisCharts === 'function' && document.getElementById('analisisComparativoRoot')) {
           window.initAnalisisCharts();
         }
         // 3. Auto-submit de selectores de filtro dashboard

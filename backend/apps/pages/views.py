@@ -209,40 +209,27 @@ def _parse_date(s):
     return None
 
 
-def _analizar_tematicas(comentarios_o_respuestas, rubro=None):
-    """
-    Analiza menciones por dimensión del rubro a partir de un queryset/lista de RespuestaEncuesta
-    (considerando motivo_evaluacion + comentario + preguntas extra) o de una lista de textos.
-    """
-    from apps.encuestas.services import AnalizadorCategoriasQR, ORDEN_DIMENSIONES
+MESES_CORTOS_ES = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic']
 
-    rubro_cfg = AnalizadorCategoriasQR.construir_config_rubro(rubro)
-    dims_cfg = rubro_cfg['dimensiones']
-    result = {
-        k: {
-            'menciones': 0,
-            'nombre': dims_cfg[k]['nombre_rubro'],
-            'icono': dims_cfg[k]['icono'],
-            'color': dims_cfg[k]['color'],
+
+def _analizar_tematicas(respuestas_iterable, rubro=None):
+    """
+    Retorna únicamente los motivos/categorías realmente seleccionados en las respuestas QR (count > 0).
+    No muestra categorías con 0 respuestas ni inventa categorías por suposición.
+    """
+    from apps.encuestas.services import consolidar_encuestas_qr
+
+    consolidado = consolidar_encuestas_qr(respuestas_iterable)
+    result = {}
+    total = consolidado['total_con_motivo']
+    for m in consolidado['motivos_evaluados']:
+        result[m['key']] = {
+            'menciones': m['count'],
+            'nombre': m['label'],
+            'icono': m['icon'],
+            'color': m['color'],
+            'pct': m['pct'],
         }
-        for k in ORDEN_DIMENSIONES
-    }
-    total = 0
-    for item in comentarios_o_respuestas:
-        if item is None:
-            continue
-        if isinstance(item, str):
-            dims_txt, _ = AnalizadorCategoriasQR.detectar_dimensiones_en_texto(item, rubro_cfg, 'NEUTRO')
-            matched_keys = list(dims_txt.keys())
-        else:
-            an = AnalizadorCategoriasQR.analizar_respuesta(item, rubro_cfg=rubro_cfg)
-            matched_keys = an.get('dimensiones', [])
-        for key in matched_keys:
-            if key in result:
-                result[key]['menciones'] += 1
-                total += 1
-    for key in result:
-        result[key]['pct'] = round(100 * result[key]['menciones'] / total, 1) if total > 0 else 0
     return result, total
 
 
@@ -276,159 +263,145 @@ def _filter_by_local_uuid_or_id(qs, local_val, field_name='local_id'):
         return qs
 
 
-def _calcular_stats_nps_csat(qs):
-    """Calcula métricas completas de NPS y CSAT a partir de un queryset de RespuestaEncuesta."""
-    from django.db.models import Count, Avg, Case, When
-    from apps.encuestas.models import EmocionCSATChoices
+def _filtrar_respuestas_qr(
+    negocio,
+    *,
+    filtro_local_id=None,
+    desde_temp=None,
+    filtro_fecha_desde=None,
+    filtro_fecha_hasta=None,
+    filtro_fecha_exacta=None,
+    filtro_nps_cat='TODOS',
+):
+    """
+    Aplica exactamente los mismos filtros de local, fechas, temporalidad y categoría NPS
+    para que todos los gráficos, listados y exportaciones Excel usen la misma base de datos.
+    """
+    from django.utils import timezone
+    from apps.encuestas.models import RespuestaEncuesta
 
-    stats = qs.aggregate(
-        total=Count('id'),
-        promedio_nps=Avg('nps_puntaje'),
-        promotores=Count(Case(When(nps_puntaje__gte=9, then=1))),
-        pasivos=Count(Case(When(nps_puntaje__in=[7, 8], then=1))),
-        detractores=Count(Case(When(nps_puntaje__lte=6, then=1))),
-        muy_feliz=Count(Case(When(csat_emocion=EmocionCSATChoices.MUY_FELIZ, then=1))),
-        feliz=Count(Case(When(csat_emocion=EmocionCSATChoices.FELIZ, then=1))),
-        neutral=Count(Case(When(csat_emocion=EmocionCSATChoices.NEUTRAL, then=1))),
-        insatisfecho=Count(Case(When(csat_emocion=EmocionCSATChoices.INSATISFECHO, then=1))),
-        muy_insatisfecho=Count(Case(When(csat_emocion=EmocionCSATChoices.MUY_INSATISFECHO, then=1))),
-        csat_total=Count(Case(When(csat_emocion__isnull=False, then=1))),
-    )
-    total = stats['total'] or 0
-    promedio_nps = round(float(stats['promedio_nps'] or 0.0), 1)
-    promotores = stats['promotores'] or 0
-    pasivos = stats['pasivos'] or 0
-    detractores = stats['detractores'] or 0
-    total_nps = promotores + pasivos + detractores
-    nps_score = round(100 * (promotores - detractores) / total_nps) if total_nps > 0 else 0
+    base_qs = RespuestaEncuesta.objects.filter(
+        local__negocio=negocio,
+    ).select_related('local', 'local__comuna', 'plantilla')
 
-    if nps_score >= 50:
-        nps_badge = 'Excelente'
-        nps_color = 'emerald'
-    elif nps_score >= 0:
-        nps_badge = 'Bueno'
-        nps_color = 'amber'
+    if filtro_local_id and str(filtro_local_id).lower() not in ('all', 'todos', ''):
+        base_qs = _filter_by_local_uuid_or_id(base_qs, filtro_local_id, 'local_id')
+
+    tz = timezone.get_current_timezone()
+    if filtro_fecha_desde:
+        dt_desde = datetime.combine(filtro_fecha_desde, datetime.min.time(), tzinfo=tz)
+        base_qs = base_qs.filter(fecha_respuesta__gte=dt_desde)
+    if filtro_fecha_hasta:
+        dt_hasta = datetime.combine(filtro_fecha_hasta, datetime.max.time(), tzinfo=tz)
+        base_qs = base_qs.filter(fecha_respuesta__lte=dt_hasta)
+    if filtro_fecha_exacta:
+        dt_exacta = datetime.combine(filtro_fecha_exacta, datetime.min.time(), tzinfo=tz)
+        dt_exacta_fin = datetime.combine(filtro_fecha_exacta, datetime.max.time(), tzinfo=tz)
+        base_qs = base_qs.filter(fecha_respuesta__range=(dt_exacta, dt_exacta_fin))
+
+    if not (filtro_fecha_desde or filtro_fecha_hasta or filtro_fecha_exacta) and desde_temp is not None:
+        rango_qs = base_qs.filter(fecha_respuesta__gte=desde_temp)
     else:
-        nps_badge = 'Crítico'
-        nps_color = 'rose'
+        rango_qs = base_qs
 
-    muy_feliz = stats['muy_feliz'] or 0
-    feliz = stats['feliz'] or 0
-    neutral = stats['neutral'] or 0
-    insatisfecho = stats['insatisfecho'] or 0
-    muy_insatisfecho = stats['muy_insatisfecho'] or 0
-    csat_total = stats['csat_total'] or 0
+    if filtro_nps_cat == 'PROMOTOR':
+        rango_qs = rango_qs.filter(nps_puntaje__gte=9)
+    elif filtro_nps_cat == 'PASIVO':
+        rango_qs = rango_qs.filter(nps_puntaje__in=[7, 8])
+    elif filtro_nps_cat == 'DETRACTOR':
+        rango_qs = rango_qs.filter(nps_puntaje__lte=6)
 
-    csat_satisfechos = muy_feliz + feliz
-    csat_insatisfechos = insatisfecho + muy_insatisfecho
-    csat_pct = round(100.0 * csat_satisfechos / csat_total, 1) if csat_total > 0 else 0.0
-    csat_pct_int = round(csat_pct)
-    csat_escala_5 = (
-        round((5 * muy_feliz + 4 * feliz + 3 * neutral + 2 * insatisfecho + 1 * muy_insatisfecho) / csat_total, 2)
-        if csat_total > 0 else 0.0
-    )
+    return base_qs, rango_qs
 
-    base_nps = total_nps or 1
-    base_csat = csat_total or 1
+
+def _serie_mensual_qr_real(respuestas_list):
+    """
+    Agrupa respuestas QR reales por mes cronológico (solo meses con evaluaciones reales).
+    No genera meses vacíos ni rectas simuladas.
+    """
+    from collections import defaultdict
+    from django.utils import timezone
+    from apps.encuestas.services import consolidar_encuestas_qr
+
+    grupos = defaultdict(list)
+    for r in respuestas_list:
+        dt = getattr(r, 'fecha_respuesta', None)
+        if dt is None:
+            continue
+        dt_loc = timezone.localtime(dt)
+        grupos[(dt_loc.year, dt_loc.month)].append(r)
+
+    labels = []
+    csat_series = []
+    nps_series = []
+    totales_series = []
+    for (year, month) in sorted(grupos.keys()):
+        st = consolidar_encuestas_qr(grupos[(year, month)])
+        labels.append(f"{MESES_CORTOS_ES[month - 1]} {year}")
+        csat_series.append(st['csat_pct'] if st['csat_pct'] is not None else 0.0)
+        nps_series.append(st['nps_score'] if st['nps_score'] is not None else 0)
+        totales_series.append(st['total'])
+
     return {
-        'total': total,
-        'total_nps': total_nps,
-        'promedio_nps': promedio_nps,
-        'nps_score': nps_score,
-        'nps_badge': nps_badge,
-        'nps_color': nps_color,
-        'promotores': promotores,
-        'pasivos': pasivos,
-        'detractores': detractores,
-        'promotores_pct': round(100 * promotores / base_nps) if total_nps else 0,
-        'pasivos_pct': round(100 * pasivos / base_nps) if total_nps else 0,
-        'detractores_pct': round(100 * detractores / base_nps) if total_nps else 0,
-        'csat_total': csat_total,
-        'csat_satisfechos': csat_satisfechos,
-        'csat_insatisfechos': csat_insatisfechos,
-        'csat_pct': csat_pct,
-        'csat_pct_int': csat_pct_int,
-        'csat_escala_5': csat_escala_5,
-        'muy_feliz': muy_feliz,
-        'feliz': feliz,
-        'neutral': neutral,
-        'insatisfecho': insatisfecho,
-        'muy_insatisfecho': muy_insatisfecho,
-        'muy_feliz_pct': round(100 * muy_feliz / base_csat) if csat_total else 0,
-        'feliz_pct': round(100 * feliz / base_csat) if csat_total else 0,
-        'neutral_pct': round(100 * neutral / base_csat) if csat_total else 0,
-        'insatisfecho_pct': round(100 * insatisfecho / base_csat) if csat_total else 0,
-        'muy_insatisfecho_pct': round(100 * muy_insatisfecho / base_csat) if csat_total else 0,
+        'tiene_datos': len(labels) > 0,
+        'labels': labels,
+        'csat_pct': csat_series,
+        'nps_score': nps_series,
+        'totales': totales_series,
+    }
+
+
+def _calcular_stats_nps_csat(qs):
+    """
+    Calcula métricas exactas y fidedignas de NPS, CSAT (0-10 y emociones) y motivos
+    usando la función canónica unificada sobre RespuestaEncuesta.
+    """
+    from apps.encuestas.services import consolidar_encuestas_qr
+
+    st = consolidar_encuestas_qr(qs)
+    return {
+        **st,
+        'promedio_nps': st['promedio_nps'] if st['promedio_nps'] is not None else 0.0,
+        'nps_score': st['nps_score'] if st['nps_score'] is not None else 0,
+        'csat_pct': st['csat_pct'] if st['csat_pct'] is not None else 0.0,
+        'csat_pct_int': st['csat_pct_int'] if st['csat_pct_int'] is not None else 0,
+        'promedio_csat_10': st['promedio_csat_10'] if st['promedio_csat_10'] is not None else 0.0,
+        'csat_escala_5': st['csat_escala_5'] if st['csat_escala_5'] is not None else 0.0,
     }
 
 
 def _analizar_areas_csat_encuestas(qs, rubro=None):
     """
-    Extrae desde las encuestas nativas (RespuestaEncuesta) la evaluación por dimensión del rubro
-    (combinando casilla motivo_evaluacion + comentario + preguntas extra custom), clasificando en
-    Satisfactorio, Pasivos e Insatisfechos e identificando las áreas mejor y peor evaluadas.
+    Extrae desde las encuestas QR únicamente los motivos realmente seleccionados por los clientes (count > 0).
+    Si no hay evaluaciones, retorna tiene_datos=False y mejor_area/peor_area=None ('Sin evaluaciones').
     """
-    from apps.encuestas.services import AnalizadorCategoriasQR, ORDEN_DIMENSIONES
+    from apps.encuestas.services import consolidar_encuestas_qr
 
-    rubro_cfg = AnalizadorCategoriasQR.construir_config_rubro(rubro)
-    dims_cfg = rubro_cfg['dimensiones']
-    orden_csat = ('ATENCION', 'PRODUCTO', 'ESPACIO', 'LIMPIEZA')
+    consolidado = consolidar_encuestas_qr(qs)
+    areas_list = list(consolidado['motivos_evaluados'])
 
-    areas = {}
-    for key in orden_csat:
-        dim = dims_cfg.get(key, DIMENSIONES_TEMATICAS[key])
-        areas[key] = {
-            'key': key,
-            'nombre': dim.get('nombre_rubro') or dim['nombre'],
-            'icono': dim['icono'],
-            'color': dim['color'],
-            'satisfactorio': 0,
-            'pasivos': 0,
-            'insatisfechos': 0,
-            'total': 0,
-        }
-
-    pol_to_bucket = {
-        'POSITIVO': 'satisfactorio',
-        'NEUTRO': 'pasivos',
-        'NEGATIVO': 'insatisfechos',
-    }
-
-    respuestas = list(qs.select_related('plantilla'))
-    for r in respuestas:
-        an = AnalizadorCategoriasQR.analizar_respuesta(r, rubro_cfg=rubro_cfg)
-        dim_pol = an.get('dimensiones_polaridad') or {}
-        for d_key, pol in dim_pol.items():
-            if d_key in areas:
-                b = pol_to_bucket.get(pol, 'pasivos')
-                areas[d_key][b] += 1
-                areas[d_key]['total'] += 1
-
-    max_sat = max([a['satisfactorio'] for a in areas.values()] + [1])
-    max_pas = max([a['pasivos'] for a in areas.values()] + [1])
-    max_ins = max([a['insatisfechos'] for a in areas.values()] + [1])
-
-    areas_list = []
-    for k, a in areas.items():
-        tot = a['total']
-        a['pct_satisfactorio'] = round(100 * a['satisfactorio'] / tot, 1) if tot > 0 else 0.0
-        a['pct_pasivos'] = round(100 * a['pasivos'] / tot, 1) if tot > 0 else 0.0
-        a['pct_insatisfechos'] = round(100 * a['insatisfechos'] / tot, 1) if tot > 0 else 0.0
+    max_sat = max([a['satisfactorio'] for a in areas_list] + [1])
+    max_pas = max([a['pasivos'] for a in areas_list] + [1])
+    max_ins = max([a['insatisfechos'] for a in areas_list] + [1])
+    for a in areas_list:
         a['bar_satisfactorio'] = round(100 * a['satisfactorio'] / max_sat) if a['satisfactorio'] > 0 else 0
         a['bar_pasivos'] = round(100 * a['pasivos'] / max_pas) if a['pasivos'] > 0 else 0
         a['bar_insatisfechos'] = round(100 * a['insatisfechos'] / max_ins) if a['insatisfechos'] > 0 else 0
-        areas_list.append(a)
 
-    con_datos = [a for a in areas_list if a['total'] > 0]
-    if con_datos:
-        mejor_area = max(con_datos, key=lambda x: (x['pct_satisfactorio'], x['satisfactorio'], -x['insatisfechos']))
-        peor_area = min(con_datos, key=lambda x: (x['pct_satisfactorio'], -x['insatisfechos'], -x['total']))
+    if len(areas_list) >= 1:
+        mejor_area = max(areas_list, key=lambda x: (x['pct_satisfactorio'], x['satisfactorio'], -x['insatisfechos']))
     else:
-        mejor_area = areas_list[0]
-        peor_area = areas_list[-1]
+        mejor_area = None
+
+    if len(areas_list) >= 2:
+        restantes = [a for a in areas_list if a['key'] != mejor_area['key']]
+        peor_area = min(restantes, key=lambda x: (x['pct_satisfactorio'], -x['insatisfechos'], -x['total']))
+    else:
+        peor_area = None
 
     ranking_por_csat = sorted(areas_list, key=lambda x: (x['pct_satisfactorio'], x['satisfactorio']), reverse=True)
     return {
+        'tiene_datos': len(areas_list) > 0,
         'areas_list': areas_list,
         'ranking_por_csat': ranking_por_csat,
         'mejor_area': mejor_area,
@@ -564,8 +537,9 @@ def dashboard(request):
             negocio.locales.filter(estado='ACTIVO').values('id', 'nombre').order_by('nombre')
         )
 
-        from django.db.models import Count, Avg, Q, IntegerField, Sum, Case, When, F
-        from apps.encuestas.models import RespuestaEncuesta, EmocionCSATChoices
+        from django.db.models import Count, Avg
+        from apps.encuestas.models import RespuestaEncuesta
+        from apps.encuestas.services import consolidar_encuestas_qr
         from django.utils import timezone
         ahora = timezone.now()
         desde_temp = ahora - timezone.timedelta(days=temp_days)
@@ -573,41 +547,20 @@ def dashboard(request):
         hace_60d = ahora - timezone.timedelta(days=60)
         es_export_excel = (request.GET.get('export') == 'excel')
 
-        # Base QS con filtros de local y fechas
-        locales_negocio_qs = RespuestaEncuesta.objects.filter(
-            local__negocio=negocio,
-        ).select_related('local', 'plantilla')
+        # Base QS y Rango unificados con exactamente los mismos filtros para todas las vistas
+        locales_negocio_qs, locales_rango = _filtrar_respuestas_qr(
+            negocio,
+            filtro_local_id=filtro_local_id,
+            desde_temp=desde_temp,
+            filtro_fecha_desde=filtro_fecha_desde,
+            filtro_fecha_hasta=filtro_fecha_hasta,
+            filtro_fecha_exacta=filtro_fecha_exacta,
+            filtro_nps_cat=filtro_nps_cat,
+        )
 
-        if filtro_local_id:
-            locales_negocio_qs = _filter_by_local_uuid_or_id(locales_negocio_qs, filtro_local_id, 'local_id')
-
-        if filtro_fecha_desde:
-            dt_desde = datetime.combine(filtro_fecha_desde, datetime.min.time(), tzinfo=timezone.get_current_timezone())
-            locales_negocio_qs = locales_negocio_qs.filter(fecha_respuesta__gte=dt_desde)
-        if filtro_fecha_hasta:
-            dt_hasta = datetime.combine(filtro_fecha_hasta, datetime.max.time(), tzinfo=timezone.get_current_timezone())
-            locales_negocio_qs = locales_negocio_qs.filter(fecha_respuesta__lte=dt_hasta)
-        if filtro_fecha_exacta:
-            dt_exacta = datetime.combine(filtro_fecha_exacta, datetime.min.time(), tzinfo=timezone.get_current_timezone())
-            dt_exacta_fin = datetime.combine(filtro_fecha_exacta, datetime.max.time(), tzinfo=timezone.get_current_timezone())
-            locales_negocio_qs = locales_negocio_qs.filter(fecha_respuesta__range=(dt_exacta, dt_exacta_fin))
-
-        # Rango temporal
-        if not (filtro_fecha_desde or filtro_fecha_hasta or filtro_fecha_exacta):
-            locales_rango = locales_negocio_qs.filter(fecha_respuesta__gte=desde_temp)
-        else:
-            locales_rango = locales_negocio_qs
-
-        # Filtrar por categoría NPS
-        if filtro_nps_cat == 'PROMOTOR':
-            locales_rango = locales_rango.filter(nps_puntaje__gte=9)
-        elif filtro_nps_cat == 'PASIVO':
-            locales_rango = locales_rango.filter(nps_puntaje__in=[7, 8])
-        elif filtro_nps_cat == 'DETRACTOR':
-            locales_rango = locales_rango.filter(nps_puntaje__lte=6)
-
-        # Contexto base con defaults seguros para todas las pestañas
+        # Contexto base limpio (sin valores mock ni números inventados)
         ctx.update({
+            'qr_tiene_datos': False,
             'kpi_total_respuestas': 0,
             'kpi_respuestas_rango': 0,
             'kpi_respuestas_30d': 0,
@@ -615,28 +568,45 @@ def dashboard(request):
             'val_mes_anterior': 0,
             'var_valoraciones_diff': 0,
             'var_valoraciones_pct': 0.0,
-            'nps_mes_actual': 0,
-            'nps_mes_anterior': 0,
+            'nps_mes_actual': None,
+            'nps_mes_anterior': None,
             'var_nps_diff': 0,
             'var_nps_pct': 0.0,
-            'kpi_nps_score': 0,
-            'kpi_nps_promedio': '0.0',
+            'kpi_nps_score': None,
+            'kpi_nps_promedio': None,
             'kpi_promotores': 0,
             'kpi_pasivos': 0,
             'kpi_detractores': 0,
-            'nps_badge': 'Neutro',
-            'nps_color': 'amber',
-            'kpi_csat_felices_pct': 0,
+            'kpi_promotores_pct': 0.0,
+            'kpi_pasivos_pct': 0.0,
+            'kpi_detractores_pct': 0.0,
+            'nps_badge': 'Sin evaluaciones',
+            'nps_color': 'slate',
+            'kpi_csat_felices_pct': None,
+            'kpi_csat_felices_pct_exact': None,
+            'kpi_csat_promedio_10': None,
             'kpi_csat_total': 0,
             'kpi_muy_feliz': 0,
             'kpi_feliz': 0,
             'kpi_neutral': 0,
             'kpi_insatisfecho': 0,
             'kpi_muy_insatisfecho': 0,
+            'kpi_muy_feliz_pct': 0.0,
+            'kpi_feliz_pct': 0.0,
+            'kpi_neutral_pct': 0.0,
+            'kpi_insatisfecho_pct': 0.0,
+            'kpi_muy_insatisfecho_pct': 0.0,
+            'google_tiene_datos': False,
+            'google_conectado': False,
+            'google_es_muestra_parcial': False,
+            'google_api_error': None,
+            'google_place_verificado': None,
             'google_total': 0,
+            'google_total_oficial': None,
             'google_rango': 0,
-            'google_rating_promedio': 0.0,
-            'google_estrellas': _estrellas_html(0),
+            'google_rating_promedio': None,
+            'google_estrellas': '',
+            'google_rating_rows': [],
             'res_mes_actual': 0,
             'res_mes_anterior': 0,
             'var_resenas_diff': 0,
@@ -648,31 +618,47 @@ def dashboard(request):
         })
 
         locales_negocio_total = 0
+        consolidado_rango = None
 
         # ==========================================================
-        # 1. PESTAÑAS QUE REQUIEREN STATS GENERALES DE ENCUESTAS
+        # 1. CONSOLIDADO ÚNICO DE ENCUESTAS QR FILTRADAS
         # ==========================================================
         if tab_actual in ('resumen', 'encuestas', 'analisis') or es_export_excel:
             locales_negocio_total = locales_negocio_qs.count()
-            ctx['kpi_total_respuestas'] = locales_negocio_total
-            ctx['kpi_respuestas_rango'] = locales_rango.count()
+            consolidado_rango = consolidar_encuestas_qr(locales_rango.order_by('-fecha_respuesta'))
 
-            stats_rango = _calcular_stats_nps_csat(locales_rango)
             ctx.update({
-                'kpi_nps_score': stats_rango['nps_score'],
-                'kpi_nps_promedio': stats_rango['promedio_nps'],
-                'kpi_promotores': stats_rango['promotores'],
-                'kpi_pasivos': stats_rango['pasivos'],
-                'kpi_detractores': stats_rango['detractores'],
-                'nps_badge': stats_rango['nps_badge'],
-                'nps_color': stats_rango['nps_color'],
-                'kpi_csat_felices_pct': stats_rango['csat_pct_int'],
-                'kpi_csat_total': stats_rango['csat_total'],
-                'kpi_muy_feliz': stats_rango['muy_feliz'],
-                'kpi_feliz': stats_rango['feliz'],
-                'kpi_neutral': stats_rango['neutral'],
-                'kpi_insatisfecho': stats_rango['insatisfecho'],
-                'kpi_muy_insatisfecho': stats_rango['muy_insatisfecho'],
+                'qr_tiene_datos': consolidado_rango['tiene_datos'],
+                'stats_rango': consolidado_rango,
+                'kpi_total_respuestas': locales_negocio_total,
+                'kpi_respuestas_rango': consolidado_rango['total'],
+                'kpi_nps_score': consolidado_rango['nps_score'],
+                'kpi_nps_promedio': consolidado_rango['promedio_nps'],
+                'kpi_promotores': consolidado_rango['promotores'],
+                'kpi_pasivos': consolidado_rango['pasivos'],
+                'kpi_detractores': consolidado_rango['detractores'],
+                'kpi_promotores_pct': consolidado_rango['promotores_pct'],
+                'kpi_pasivos_pct': consolidado_rango['pasivos_pct'],
+                'kpi_detractores_pct': consolidado_rango['detractores_pct'],
+                'nps_badge': consolidado_rango['nps_badge'],
+                'nps_color': consolidado_rango['nps_color'],
+                'kpi_csat_felices_pct': consolidado_rango['csat_pct_int'],
+                'kpi_csat_felices_pct_exact': consolidado_rango['csat_pct'],
+                'kpi_csat_promedio_10': consolidado_rango['promedio_csat_10'],
+                'kpi_csat_total': consolidado_rango['csat_total'],
+                'kpi_muy_feliz': consolidado_rango['muy_feliz'],
+                'kpi_feliz': consolidado_rango['feliz'],
+                'kpi_neutral': consolidado_rango['neutral'],
+                'kpi_insatisfecho': consolidado_rango['insatisfecho'],
+                'kpi_muy_insatisfecho': consolidado_rango['muy_insatisfecho'],
+                'kpi_muy_feliz_pct': consolidado_rango['muy_feliz_pct'],
+                'kpi_feliz_pct': consolidado_rango['feliz_pct'],
+                'kpi_neutral_pct': consolidado_rango['neutral_pct'],
+                'kpi_insatisfecho_pct': consolidado_rango['insatisfecho_pct'],
+                'kpi_muy_insatisfecho_pct': consolidado_rango['muy_insatisfecho_pct'],
+                # Misma fuente y clasificación exacta para tarjetas superiores y listados inferiores
+                'ultimas_respuestas': consolidado_rango['respuestas_clasificadas'],
+                'metricas_motivos': consolidado_rango['motivos_evaluados'],
             })
 
         # ==========================================================
@@ -687,12 +673,16 @@ def dashboard(request):
             var_valoraciones_diff = val_mes_actual - val_mes_anterior
             var_valoraciones_pct = round(100.0 * var_valoraciones_diff / val_mes_anterior, 1) if val_mes_anterior > 0 else (100.0 if val_mes_actual > 0 else 0.0)
 
-            stats_nps_mes_act = _calcular_stats_nps_csat(qs_val_mes_actual)
-            stats_nps_mes_ant = _calcular_stats_nps_csat(qs_val_mes_anterior)
+            stats_nps_mes_act = consolidar_encuestas_qr(qs_val_mes_actual)
+            stats_nps_mes_ant = consolidar_encuestas_qr(qs_val_mes_anterior)
             nps_mes_actual = stats_nps_mes_act['nps_score']
             nps_mes_anterior = stats_nps_mes_ant['nps_score']
-            var_nps_diff = nps_mes_actual - nps_mes_anterior
-            var_nps_pct = round(100.0 * var_nps_diff / abs(nps_mes_anterior), 1) if nps_mes_anterior != 0 else (float(var_nps_diff) if var_nps_diff != 0 else 0.0)
+            if nps_mes_actual is not None and nps_mes_anterior is not None:
+                var_nps_diff = nps_mes_actual - nps_mes_anterior
+                var_nps_pct = round(100.0 * var_nps_diff / abs(nps_mes_anterior), 1) if nps_mes_anterior != 0 else float(var_nps_diff)
+            else:
+                var_nps_diff = 0
+                var_nps_pct = 0.0
 
             ctx.update({
                 'val_mes_actual': val_mes_actual,
@@ -728,111 +718,6 @@ def dashboard(request):
                 })
             ctx['locales_qr_data'] = locales_qr_data
 
-            from apps.encuestas.services import AnalizadorCategoriasQR, MOTIVO_QR_A_DIMENSION, ORDEN_DIMENSIONES
-            rubro_qr_cfg = AnalizadorCategoriasQR.construir_config_rubro(getattr(negocio, 'rubro', None))
-
-            ultimas_respuestas = list(locales_rango.select_related('local').order_by('-fecha_respuesta')[:30])
-            for r in ultimas_respuestas:
-                meta = r.metadata if isinstance(r.metadata, dict) else {}
-                cliente_nombre = meta.get('nombre') or meta.get('autor') or meta.get('cliente')
-                if not cliente_nombre and r.email_opcional:
-                    cliente_nombre = r.email_opcional.split('@')[0]
-                if not cliente_nombre or r.es_anonima:
-                    r.nombre_cliente = 'Anónimo'
-                    r.es_cliente_anonimo = True
-                else:
-                    r.nombre_cliente = cliente_nombre
-                    r.es_cliente_anonimo = False
-                r.analisis_cat = AnalizadorCategoriasQR.analizar_respuesta(r, rubro_cfg=rubro_qr_cfg)
-            ctx['ultimas_respuestas'] = ultimas_respuestas
-
-            motivos_meta = [
-                ('SERVICIO_CLIENTE', 'Servicio al cliente', 'fa-user-tie', 'blue'),
-                ('CALIDAD_PRODUCTOS', 'Calidad de productos', 'fa-gem', 'purple'),
-                ('CALIDAD_PRECIO', 'Relación calidad-precio', 'fa-scale-balanced', 'emerald'),
-                ('AMBIENTE', 'Ambiente', 'fa-couch', 'amber'),
-            ]
-            motivos_stats = {
-                k: {'count': 0, 'pos': 0, 'neu': 0, 'neg': 0}
-                for k, _, _, _ in motivos_meta
-            }
-            dims_qr_stats = {
-                d_key: {
-                    'key': d_key,
-                    'nombre_rubro': rubro_qr_cfg['dimensiones'][d_key]['nombre_rubro'],
-                    'icono': rubro_qr_cfg['dimensiones'][d_key]['icono'],
-                    'color': rubro_qr_cfg['dimensiones'][d_key]['color'],
-                    'total': 0, 'pos': 0, 'neu': 0, 'neg': 0,
-                    'atributos': {},
-                }
-                for d_key in ORDEN_DIMENSIONES
-            }
-
-            for r_item in locales_rango:
-                an_r = AnalizadorCategoriasQR.analizar_respuesta(r_item, rubro_cfg=rubro_qr_cfg)
-                m_key = r_item.motivo_evaluacion
-                pol_glob = an_r.get('polaridad_global', 'NEUTRO')
-                if m_key in motivos_stats:
-                    motivos_stats[m_key]['count'] += 1
-                    if pol_glob == 'POSITIVO':
-                        motivos_stats[m_key]['pos'] += 1
-                    elif pol_glob == 'NEGATIVO':
-                        motivos_stats[m_key]['neg'] += 1
-                    else:
-                        motivos_stats[m_key]['neu'] += 1
-
-                for d_key, d_pol in (an_r.get('dimensiones_polaridad') or {}).items():
-                    if d_key in dims_qr_stats:
-                        dims_qr_stats[d_key]['total'] += 1
-                        if d_pol == 'POSITIVO':
-                            dims_qr_stats[d_key]['pos'] += 1
-                        elif d_pol == 'NEGATIVO':
-                            dims_qr_stats[d_key]['neg'] += 1
-                        else:
-                            dims_qr_stats[d_key]['neu'] += 1
-                for attr_nom in (an_r.get('atributos_detectados') or []):
-                    for d_key in (an_r.get('dimensiones') or []):
-                        if d_key in dims_qr_stats:
-                            dims_qr_stats[d_key]['atributos'][attr_nom] = dims_qr_stats[d_key]['atributos'].get(attr_nom, 0) + 1
-
-            total_motivos = sum(v['count'] for v in motivos_stats.values()) or 1
-            metricas_motivos = []
-            for m_key, m_label, m_icon, m_color in motivos_meta:
-                st = motivos_stats[m_key]
-                cnt = st['count']
-                dim_mapped = MOTIVO_QR_A_DIMENSION.get(m_key, 'PRODUCTO')
-                metricas_motivos.append({
-                    'key': m_key,
-                    'label': m_label,
-                    'dimension_rubro': rubro_qr_cfg['dimensiones'][dim_mapped]['nombre_rubro'],
-                    'count': cnt,
-                    'pct': round(100.0 * cnt / total_motivos, 1) if cnt > 0 else 0.0,
-                    'pos': st['pos'],
-                    'neu': st['neu'],
-                    'neg': st['neg'],
-                    'pct_pos': round(100.0 * st['pos'] / cnt) if cnt > 0 else 0,
-                    'pct_neg': round(100.0 * st['neg'] / cnt) if cnt > 0 else 0,
-                    'icon': m_icon,
-                    'color': m_color,
-                })
-            ctx['metricas_motivos'] = metricas_motivos
-
-            total_dims_qr = sum(v['total'] for v in dims_qr_stats.values()) or 1
-            qr_dims_list = []
-            for d_key in ORDEN_DIMENSIONES:
-                d_st = dims_qr_stats[d_key]
-                tot_d = d_st['total']
-                top_attrs = [a for a, _ in sorted(d_st['atributos'].items(), key=lambda kv: kv[1], reverse=True)[:3]]
-                qr_dims_list.append({
-                    **d_st,
-                    'pct_total': round(100.0 * tot_d / total_dims_qr, 1) if tot_d > 0 else 0.0,
-                    'pct_pos': round(100.0 * d_st['pos'] / tot_d) if tot_d > 0 else 0,
-                    'pct_neg': round(100.0 * d_st['neg'] / tot_d) if tot_d > 0 else 0,
-                    'top_atributos': top_attrs,
-                })
-            ctx['qr_dimensiones_rubro'] = qr_dims_list
-            ctx['qr_rubro_nombre'] = rubro_qr_cfg['rubro_nombre']
-
         # ==========================================================
         # 4. PESTAÑA CSAT Y NPS (Filtros separados Izquierda y Derecha)
         # ==========================================================
@@ -849,19 +734,24 @@ def dashboard(request):
             der_temp_days = der_temp_tuple[2]
             der_temp_label = der_temp_tuple[1]
 
-            qs_izq = RespuestaEncuesta.objects.filter(
-                local__negocio=negocio,
-                fecha_respuesta__gte=ahora - timezone.timedelta(days=izq_temp_days),
+            _, qs_izq = _filtrar_respuestas_qr(
+                negocio,
+                filtro_local_id=csat_izq_local,
+                desde_temp=ahora - timezone.timedelta(days=izq_temp_days),
+                filtro_fecha_desde=filtro_fecha_desde,
+                filtro_fecha_hasta=filtro_fecha_hasta,
+                filtro_fecha_exacta=filtro_fecha_exacta,
+                filtro_nps_cat=filtro_nps_cat,
             )
-            if csat_izq_local:
-                qs_izq = _filter_by_local_uuid_or_id(qs_izq, csat_izq_local, 'local_id')
-
-            qs_der = RespuestaEncuesta.objects.filter(
-                local__negocio=negocio,
-                fecha_respuesta__gte=ahora - timezone.timedelta(days=der_temp_days),
+            _, qs_der = _filtrar_respuestas_qr(
+                negocio,
+                filtro_local_id=csat_der_local,
+                desde_temp=ahora - timezone.timedelta(days=der_temp_days),
+                filtro_fecha_desde=filtro_fecha_desde,
+                filtro_fecha_hasta=filtro_fecha_hasta,
+                filtro_fecha_exacta=filtro_fecha_exacta,
+                filtro_nps_cat=filtro_nps_cat,
             )
-            if csat_der_local:
-                qs_der = _filter_by_local_uuid_or_id(qs_der, csat_der_local, 'local_id')
 
             ctx['csat_izq_local'] = str(csat_izq_local or '')
             ctx['csat_izq_temp'] = csat_izq_temp
@@ -871,149 +761,383 @@ def dashboard(request):
             ctx['csat_der_local'] = str(csat_der_local or '')
             ctx['csat_der_temp'] = csat_der_temp
             ctx['csat_der_temp_label'] = der_temp_label
-            ctx['csat_nps_der'] = _analizar_areas_csat_encuestas(qs_der, rubro=getattr(negocio, 'rubro', None))
+            ctx['csat_nps_der'] = _analizar_areas_csat_encuestas(qs_der)
 
         # ==========================================================
-        #  ANÁLISIS LATENCIA + DISTRIBUCIÓN TEMPORAL + TEMÁTICA 4D
+        #  ANÁLISIS LATENCIA + DISTRIBUCIÓN TEMPORAL + MOTIVOS QR REALES
         #  (Solo si tab es 'resumen' o exportación Excel)
         # ==========================================================
         if tab_actual == 'resumen' or es_export_excel:
-            analisis_latencia = None
-            if locales_negocio_total >= 2:
-                try:
-                    fechas = list(
-                        locales_rango.order_by('fecha_respuesta')
-                        .values_list('fecha_respuesta', flat=True)
-                    )
-                    if len(fechas) >= 2:
-                        deltas_horas = []
-                        for i in range(1, len(fechas)):
-                            d = (fechas[i] - fechas[i-1]).total_seconds() / 3600.0
-                            if d >= 0:
-                                deltas_horas.append(d)
-                        if deltas_horas:
-                            prom_horas = sum(deltas_horas) / len(deltas_horas)
-                            ctx['analisis_latencia'] = {
-                                'n_intervalos': len(deltas_horas),
-                                'promedio_horas': round(prom_horas, 1),
-                                'promedio_minutos': round(prom_horas * 60, 0),
-                                'respuestas_por_dia_prom': round(len(fechas) / max(1, temp_days), 2),
-                                'primera': fechas[0],
-                                'ultima': fechas[-1],
-                            }
-                    # Distribución hora del día
-                    horas_count = [0] * 24
-                    dias_semana_count = [0] * 7
-                    dias_labels = ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom']
-                    for dt in fechas:
-                        h = timezone.localtime(dt).hour
-                        horas_count[h] += 1
-                        d = dt.weekday()
-                        dias_semana_count[d] += 1
-                    ctx['dist_horas'] = {
-                        'labels': list(range(24)),
-                        'data': horas_count,
-                        'pico_hora': max(range(24), key=lambda i: horas_count[i]),
+            fechas = [
+                r.fecha_respuesta
+                for r in (consolidado_rango['respuestas_clasificadas'] if consolidado_rango else [])
+                if r.fecha_respuesta is not None
+            ]
+            fechas.sort()
+            if len(fechas) >= 2:
+                deltas_horas = [
+                    (fechas[i] - fechas[i - 1]).total_seconds() / 3600.0
+                    for i in range(1, len(fechas))
+                    if (fechas[i] - fechas[i - 1]).total_seconds() >= 0
+                ]
+                if deltas_horas:
+                    prom_horas = sum(deltas_horas) / len(deltas_horas)
+                    ctx['analisis_latencia'] = {
+                        'n_intervalos': len(deltas_horas),
+                        'promedio_horas': round(prom_horas, 1),
+                        'promedio_minutos': round(prom_horas * 60, 0),
+                        'respuestas_por_dia_prom': round(len(fechas) / max(1, temp_days), 2),
+                        'primera': fechas[0],
+                        'ultima': fechas[-1],
                     }
-                    ctx['dist_dias'] = {
-                        'labels': dias_labels,
-                        'data': dias_semana_count,
-                        'pico_dia': dias_labels[max(range(7), key=lambda i: dias_semana_count[i])] if any(dias_semana_count) else '—',
-                    }
-                except Exception as e:
-                    ctx['analisis_latencia_error'] = str(e)
+            if fechas:
+                horas_count = [0] * 24
+                dias_semana_count = [0] * 7
+                dias_labels = ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom']
+                for dt in fechas:
+                    dt_loc = timezone.localtime(dt)
+                    horas_count[dt_loc.hour] += 1
+                    dias_semana_count[dt_loc.weekday()] += 1
+                ctx['dist_horas'] = {
+                    'labels': list(range(24)),
+                    'data': horas_count,
+                    'pico_hora': max(range(24), key=lambda i: horas_count[i]),
+                }
+                ctx['dist_dias'] = {
+                    'labels': dias_labels,
+                    'data': dias_semana_count,
+                    'pico_dia': dias_labels[max(range(7), key=lambda i: dias_semana_count[i])],
+                }
 
-            # ANÁLISIS TEMÁTICA 4D SEGÚN RUBRO (motivo_evaluacion + comentarios + preguntas extra)
-            respuestas_tematicas = list(locales_rango)
             tematicas, total_menciones = _analizar_tematicas(
-                respuestas_tematicas, rubro=getattr(negocio, 'rubro', None)
+                consolidado_rango['respuestas_clasificadas'] if consolidado_rango else []
             )
             ctx['tematicas_4d'] = tematicas
             ctx['tematicas_total_menciones'] = total_menciones
-            ctx['comentarios_analizados'] = len(respuestas_tematicas)
-            tematicas_list = list(tematicas.items())
-            tematicas_list.sort(key=lambda kv: kv[1]['menciones'], reverse=True)
+            ctx['comentarios_analizados'] = consolidado_rango['total'] if consolidado_rango else 0
+            tematicas_list = sorted(tematicas.items(), key=lambda kv: kv[1]['menciones'], reverse=True)
             ctx['tematicas_ranking'] = tematicas_list
 
         # ==========================================================
-        #  MÉTRICAS POR LOCALES INDIVIDUALES (SOLO PARA ANÁLISIS COMPARATIVO)
+        #  RESEÑAS GOOGLE MAPS (100% SEPARADAS DE QR · SIN SUPOSICIONES NI MOCKS)
+        # ==========================================================
+        if tab_actual in ('resumen', 'google', 'analisis') or es_export_excel:
+            from apps.reputation.models import ResenaGoogle
+            from apps.businesses.models import Local as _LocalG, SnapshotReputacion
+
+            _loc_qs_g = _LocalG.objects.filter(negocio=negocio, estado='ACTIVO').order_by('fecha_creacion')
+            if filtro_local_id:
+                _loc_filtrados_g = list(_filter_by_local_uuid_or_id(_loc_qs_g, filtro_local_id, 'id'))
+            else:
+                _loc_filtrados_g = list(_loc_qs_g)
+            _google_local_activo = _loc_filtrados_g[0] if _loc_filtrados_g else _loc_qs_g.first()
+
+            # Leer último snapshot oficial de Google Places API por cada local filtrado
+            snapshots_por_local = {}
+            for snap in SnapshotReputacion.objects.filter(
+                local__in=_loc_filtrados_g, competidor__isnull=True
+            ).order_by('local_id', '-fecha_captura'):
+                if snap.local_id not in snapshots_por_local:
+                    snapshots_por_local[snap.local_id] = snap
+
+            google_qs = ResenaGoogle.objects.filter(
+                local__negocio=negocio
+            ).select_related('local').order_by('-fecha_google')
+            if filtro_local_id:
+                google_qs = _filter_by_local_uuid_or_id(google_qs, filtro_local_id, 'local_id')
+
+            tz_curr = timezone.get_current_timezone()
+            if not (filtro_fecha_desde or filtro_fecha_hasta or filtro_fecha_exacta):
+                google_rango = google_qs.filter(fecha_google__gte=desde_temp)
+            else:
+                google_rango = google_qs
+            if filtro_fecha_desde:
+                google_rango = google_rango.filter(
+                    fecha_google__gte=datetime.combine(filtro_fecha_desde, datetime.min.time(), tzinfo=tz_curr)
+                )
+            if filtro_fecha_hasta:
+                google_rango = google_rango.filter(
+                    fecha_google__lte=datetime.combine(filtro_fecha_hasta, datetime.max.time(), tzinfo=tz_curr)
+                )
+            if filtro_fecha_exacta:
+                google_rango = google_rango.filter(
+                    fecha_google__range=(
+                        datetime.combine(filtro_fecha_exacta, datetime.min.time(), tzinfo=tz_curr),
+                        datetime.combine(filtro_fecha_exacta, datetime.max.time(), tzinfo=tz_curr),
+                    )
+                )
+
+            res_mes_actual = google_qs.filter(fecha_google__gte=hace_30d).count()
+            res_mes_anterior = google_qs.filter(fecha_google__gte=hace_60d, fecha_google__lt=hace_30d).count()
+            var_resenas_diff = res_mes_actual - res_mes_anterior
+            var_resenas_pct = (
+                round(100.0 * var_resenas_diff / res_mes_anterior, 1)
+                if res_mes_anterior > 0
+                else (100.0 if res_mes_actual > 0 else 0.0)
+            )
+
+            google_importadas_total = google_qs.count()
+            google_importadas_rango = google_rango.count()
+            google_rango_list = list(google_rango)
+
+            # Evaluar estado de conexión, errores reales de API y datos oficiales del Place ID
+            snap_activo = snapshots_por_local.get(_google_local_activo.id) if _google_local_activo else None
+            snap_datos = (snap_activo.datos or {}) if snap_activo and isinstance(snap_activo.datos, dict) else {}
+            google_api_error = None
+            if not getattr(settings, 'GOOGLE_PLACES_API_KEY', ''):
+                google_api_error = 'La clave GOOGLE_PLACES_API_KEY no está configurada en el servidor.'
+            elif getattr(settings, 'USE_MOCK_GOOGLE_PLACES', False):
+                google_api_error = 'El modo simulación está activo (USE_MOCK_GOOGLE_PLACES=True). Desactívalo para consultar datos reales de Google Maps.'
+            elif snap_datos.get('ok') is False and snap_datos.get('error'):
+                google_api_error = snap_datos.get('error')
+
+            google_conectado = any(bool(loc.google_place_id) for loc in _loc_filtrados_g)
+            google_place_verificado = None
+            if _google_local_activo and _google_local_activo.google_place_id:
+                google_place_verificado = {
+                    'local_nombre': _google_local_activo.nombre,
+                    'place_id': _google_local_activo.google_place_id,
+                    'nombre_google': snap_datos.get('nombre_google'),
+                    'direccion_google': snap_datos.get('direccion_google'),
+                    'fecha_captura': snap_activo.fecha_captura if snap_activo else None,
+                }
+
+            # Calcular rating oficial de Google Maps (NUNCA derivado desde encuestas QR)
+            snaps_ok = [
+                s for s in snapshots_por_local.values()
+                if s.calificacion is not None and (not isinstance(s.datos, dict) or s.datos.get('ok') is not False)
+            ]
+            if snaps_ok:
+                pesos_tot = sum(max(1, int(s.opiniones or 1)) for s in snaps_ok)
+                prom_pond = sum(float(s.calificacion) * max(1, int(s.opiniones or 1)) for s in snaps_ok) / pesos_tot
+                google_rating_promedio = round(prom_pond, 1)
+                opiniones_known = [int(s.opiniones) for s in snaps_ok if s.opiniones is not None]
+                google_total_oficial = sum(opiniones_known) if opiniones_known else None
+            elif google_importadas_total > 0:
+                avg_db = google_qs.aggregate(avg=Avg('calificacion'))['avg']
+                google_rating_promedio = round(float(avg_db), 1) if avg_db is not None else None
+                google_total_oficial = None
+            else:
+                google_rating_promedio = None
+                google_total_oficial = None
+
+            google_tiene_datos = (google_rating_promedio is not None) or (google_importadas_total > 0)
+            google_es_muestra_parcial = bool(
+                (google_total_oficial is not None and google_importadas_total < google_total_oficial)
+                or (google_total_oficial is None and google_importadas_total == 5)
+            )
+            google_mostrar_estadisticas_completas = bool(
+                google_importadas_rango > 0 and not google_es_muestra_parcial
+            )
+
+            google_rating_rows = []
+            if google_mostrar_estadisticas_completas:
+                rating_counts = {1: 0, 2: 0, 3: 0, 4: 0, 5: 0}
+                for row in google_rango.values('calificacion').annotate(c=Count('id')):
+                    if row['calificacion'] in rating_counts:
+                        rating_counts[row['calificacion']] = row['c']
+                denom_g = sum(rating_counts.values()) or 1
+                for stars in (5, 4, 3, 2, 1):
+                    c = rating_counts[stars]
+                    google_rating_rows.append({
+                        'stars': stars,
+                        'estrellas': _estrellas_html(stars),
+                        'count': c,
+                        'estrellas_entregadas': c * stars,
+                        'pct': round(100.0 * c / denom_g, 1),
+                    })
+
+            google_resenas_tarjetas = []
+            for rg_item in google_rango_list:
+                cal_val = max(1, min(5, int(rg_item.calificacion or 5)))
+                google_resenas_tarjetas.append({
+                    'calificacion': cal_val,
+                    'estrellas': _estrellas_html(cal_val),
+                    'origen': 'Google Maps',
+                    'origen_icono': 'fa-brands fa-google',
+                    'origen_badge_cls': 'bg-amber-100 text-amber-800 border-amber-200',
+                    'local_nombre': rg_item.local.nombre if rg_item.local else negocio.nombre,
+                    'autor': rg_item.autor_nombre or 'Usuario de Google Maps',
+                    'fecha': rg_item.fecha_google,
+                    'comentario': rg_item.comentario or '',
+                })
+
+            ctx.update({
+                'google_tiene_datos': google_tiene_datos,
+                'google_conectado': google_conectado,
+                'google_local_activo': _google_local_activo,
+                'google_places_live_mode': bool(getattr(settings, 'GOOGLE_PLACES_API_KEY', '')) and not getattr(settings, 'USE_MOCK_GOOGLE_PLACES', False),
+                'google_api_error': google_api_error,
+                'google_place_verificado': google_place_verificado,
+                'google_total': google_total_oficial if google_total_oficial is not None else google_importadas_total,
+                'google_total_oficial': google_total_oficial,
+                'google_importadas_total': google_importadas_total,
+                'google_rango': google_importadas_rango,
+                'google_es_muestra_parcial': google_es_muestra_parcial,
+                'google_mostrar_estadisticas_completas': google_mostrar_estadisticas_completas,
+                'google_rating_promedio': google_rating_promedio,
+                'google_estrellas': _estrellas_html(round(google_rating_promedio)) if google_rating_promedio is not None else '',
+                'google_rating_rows': google_rating_rows,
+                'google_resenas': google_rango_list,
+                'google_resenas_tarjetas': google_resenas_tarjetas,
+                'res_mes_actual': res_mes_actual,
+                'res_mes_anterior': res_mes_anterior,
+                'var_resenas_diff': var_resenas_diff,
+                'var_resenas_pct': var_resenas_pct,
+                '_snapshots_google_por_local': snapshots_por_local,
+            })
+
+            # Estadísticas temporales de Google SOLO cuando NO es muestra parcial (nunca mezclar fechas QR)
+            if tab_actual == 'google' and google_mostrar_estadisticas_completas:
+                google_fechas = sorted(
+                    dt for dt in google_rango.values_list('fecha_google', flat=True) if dt is not None
+                )
+                g_prom_horas = None
+                n_intervalos_medidos = 0
+                if len(google_fechas) >= 2:
+                    g_deltas = [
+                        (google_fechas[i] - google_fechas[i - 1]).total_seconds() / 3600.0
+                        for i in range(1, len(google_fechas))
+                        if (google_fechas[i] - google_fechas[i - 1]).total_seconds() >= 0
+                    ]
+                    n_intervalos_medidos = len(g_deltas)
+                    if g_deltas:
+                        g_prom_horas = sum(g_deltas) / len(g_deltas)
+
+                g_horas_count = [0] * 24
+                g_dias_count = [0] * 7
+                dias_labels = ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom']
+                dias_labels_largos = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado', 'Domingo']
+                for dt in google_fechas:
+                    dt_loc = timezone.localtime(dt)
+                    g_horas_count[dt_loc.hour] += 1
+                    g_dias_count[dt_loc.weekday()] += 1
+
+                pico_h_idx = max(range(24), key=lambda i: g_horas_count[i]) if any(g_horas_count) else None
+                pico_d_idx = max(range(7), key=lambda i: g_dias_count[i]) if any(g_dias_count) else None
+                g_max_h = max(g_horas_count) if any(g_horas_count) else 1
+                g_max_d = max(g_dias_count) if any(g_dias_count) else 1
+
+                ctx['google_analisis_latencia'] = {
+                    'promedio_minutos': round(g_prom_horas * 60, 0) if g_prom_horas is not None else None,
+                    'n_intervalos': n_intervalos_medidos,
+                    'respuestas_30d': res_mes_actual,
+                    'respuestas_dia_30d': round(res_mes_actual / 30.0, 2),
+                    'pico_hora_label': f'{pico_h_idx:02d}:00' if pico_h_idx is not None else None,
+                    'pico_dia': dias_labels[pico_d_idx] if pico_d_idx is not None else None,
+                    'pico_dia_largo': dias_labels_largos[pico_d_idx] if pico_d_idx is not None else None,
+                }
+                ctx['google_dist_horas'] = {
+                    'rows': [
+                        {'hora': h, 'label': f'{h:02d}:00', 'count': g_horas_count[h], 'pct': round(100 * g_horas_count[h] / g_max_h, 0)}
+                        for h in range(24)
+                    ]
+                }
+                ctx['google_dist_dias'] = {
+                    'rows': [
+                        {'label': dias_labels[i], 'label_largo': dias_labels_largos[i], 'count': g_dias_count[i], 'pct': round(100 * g_dias_count[i] / g_max_d, 0)}
+                        for i in range(7)
+                    ]
+                }
+
+        # ==========================================================
+        #  ANÁLISIS COMPARATIVO (100% DATOS REALES FILTRADOS · CERO MOCKS · QR SEPARADO DE GOOGLE)
         # ==========================================================
         if tab_actual == 'analisis':
             from apps.reputation.models import ResenaGoogle
-            locales_activos = list(negocio.locales.filter(estado='ACTIVO').order_by('fecha_creacion'))
+            from apps.businesses.models import Local as LocalModel
+
+            locales_qs_an = negocio.locales.filter(estado='ACTIVO').order_by('fecha_creacion')
+            if filtro_local_id:
+                locales_qs_an = _filter_by_local_uuid_or_id(locales_qs_an, filtro_local_id, 'id')
+            locales_activos = list(locales_qs_an)
+
+            snapshots_map = ctx.get('_snapshots_google_por_local', {})
             analisis_locales_data = []
-            
-            # Estadísticas por local
             for idx, loc_obj in enumerate(locales_activos):
-                qs_loc = RespuestaEncuesta.objects.filter(local=loc_obj)
-                st_loc = _calcular_stats_nps_csat(qs_loc)
-                # Google rating por local
-                rg_loc = ResenaGoogle.objects.filter(local=loc_obj)
-                avg_rg = rg_loc.aggregate(avg=Avg('calificacion'))['avg']
-                if avg_rg is None:
-                    # Derivado de encuestas si no tiene sincronizadas
-                    avg_rg = round(st_loc['csat_escala_5'], 1) if st_loc['csat_total'] > 0 else 4.2
+                qs_loc = locales_rango.filter(local=loc_obj)
+                st_loc = consolidar_encuestas_qr(qs_loc)
+
+                snap_loc = snapshots_map.get(loc_obj.id)
+                if snap_loc and snap_loc.calificacion is not None and (not isinstance(snap_loc.datos, dict) or snap_loc.datos.get('ok') is not False):
+                    g_rat_loc = round(float(snap_loc.calificacion), 1)
                 else:
-                    avg_rg = round(float(avg_rg), 1)
+                    rg_loc = ResenaGoogle.objects.filter(local=loc_obj)
+                    if not (filtro_fecha_desde or filtro_fecha_hasta or filtro_fecha_exacta):
+                        rg_loc = rg_loc.filter(fecha_google__gte=desde_temp)
+                    avg_rg = rg_loc.aggregate(avg=Avg('calificacion'))['avg']
+                    g_rat_loc = round(float(avg_rg), 1) if avg_rg is not None else None
 
                 analisis_locales_data.append({
                     'num': idx + 1,
                     'id': str(loc_obj.id),
                     'nombre': loc_obj.nombre,
+                    'tiene_qr': st_loc['tiene_datos'],
+                    'promedio_csat_10': st_loc['promedio_csat_10'],
                     'csat_escala_5': st_loc['csat_escala_5'],
-                    'csat_pct': st_loc['csat_pct_int'],
+                    'csat_pct': st_loc['csat_pct'],
+                    'csat_pct_int': st_loc['csat_pct_int'],
                     'nps_score': st_loc['nps_score'],
                     'promedio_nps': st_loc['promedio_nps'],
-                    'google_rating': avg_rg,
+                    'google_rating': g_rat_loc,
                     'total_respuestas': st_loc['total'],
                 })
-
-            # Si el negocio tiene menos de 4 locales, generamos slots ordenados para completar el mockup de 4 locales
-            if len(analisis_locales_data) < 4:
-                faltantes = 4 - len(analisis_locales_data)
-                for f_idx in range(faltantes):
-                    slot_num = len(analisis_locales_data) + 1
-                    base_local = analisis_locales_data[0] if analisis_locales_data else {
-                        'csat_escala_5': 4.5, 'csat_pct': 90, 'nps_score': 60, 'google_rating': 4.5
-                    }
-                    variacion = (f_idx + 1) * 0.4
-                    analisis_locales_data.append({
-                        'num': slot_num,
-                        'id': f'slot_{slot_num}',
-                        'nombre': f'Local {slot_num}',
-                        'csat_escala_5': round(max(1.0, min(5.0, base_local['csat_escala_5'] - variacion + 0.2)), 1),
-                        'csat_pct': max(20, min(100, int(base_local['csat_pct'] - (f_idx * 8)))),
-                        'nps_score': max(-100, min(100, int(base_local['nps_score'] - (f_idx * 15)))),
-                        'promedio_nps': round(max(1.0, min(10.0, 7.5 - f_idx)), 1),
-                        'google_rating': round(max(1.0, min(5.0, base_local['google_rating'] - 0.2 * (f_idx + 1))), 1),
-                        'total_respuestas': 10,
-                    })
 
             ctx['analisis_locales_cards'] = analisis_locales_data[:4]
             ctx['analisis_locales_all'] = analisis_locales_data
 
-            # Labels y arrays para gráficos comparativos de barras por local
-            ctx['chart_locales_labels'] = [l['nombre'] for l in analisis_locales_data]
-            ctx['chart_locales_csat'] = [l['csat_pct'] for l in analisis_locales_data]
-            ctx['chart_locales_nps'] = [l['nps_score'] for l in analisis_locales_data]
-            ctx['chart_locales_google'] = [l['google_rating'] for l in analisis_locales_data]
+            locales_con_qr = [l for l in analisis_locales_data if l['tiene_qr']]
+            ctx['chart_locales_qr_tiene_datos'] = len(locales_con_qr) > 0
+            ctx['chart_locales_labels'] = [l['nombre'] for l in locales_con_qr]
+            ctx['chart_locales_csat'] = [l['csat_pct'] for l in locales_con_qr]
+            ctx['chart_locales_nps'] = [l['nps_score'] for l in locales_con_qr]
 
-            # SERIE HISTÓRICA DE TENDENCIAS PARA ÁNALISIS COMPARATIVO
-            history_labels = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic']
-            g_rating_base = float(ctx.get('google_rating_promedio', 4.5) or 4.5)
-            g_rubro_base = 4.2
+            locales_con_google = [l for l in analisis_locales_data if l['google_rating'] is not None]
+            ctx['chart_locales_google_tiene_datos'] = len(locales_con_google) > 0
+            ctx['chart_locales_google_labels'] = [l['nombre'] for l in locales_con_google]
+            ctx['chart_locales_google'] = [l['google_rating'] for l in locales_con_google]
 
-            ctx['google_history_labels'] = history_labels
-            ctx['google_history_local'] = [round(max(1.0, min(5.0, g_rating_base - 0.4 + (i * 0.035))), 2) for i in range(12)]
-            ctx['google_history_rubro'] = [round(max(1.0, min(5.0, g_rubro_base - 0.2 + ((i % 4) * 0.025))), 2) for i in range(12)]
+            rubro_obj = getattr(negocio, 'rubro', None)
+            pares_rubro_stats = []
+            if rubro_obj:
+                for loc_peer in LocalModel.objects.filter(estado='ACTIVO', negocio__rubro=rubro_obj).select_related('negocio'):
+                    _, peer_rango = _filtrar_respuestas_qr(
+                        loc_peer.negocio,
+                        filtro_local_id=loc_peer.id,
+                        desde_temp=desde_temp,
+                        filtro_fecha_desde=filtro_fecha_desde,
+                        filtro_fecha_hasta=filtro_fecha_hasta,
+                        filtro_fecha_exacta=filtro_fecha_exacta,
+                        filtro_nps_cat=filtro_nps_cat,
+                    )
+                    st_peer = consolidar_encuestas_qr(peer_rango)
+                    if st_peer['tiene_datos'] and st_peer['csat_pct'] is not None and st_peer['nps_score'] is not None:
+                        pares_rubro_stats.append(st_peer)
 
-            nps_base = int(ctx.get('kpi_nps_score', 55) or 55)
-            ctx['nps_history_labels'] = history_labels
-            ctx['nps_history_local'] = [max(-100, min(100, nps_base - 18 + (i * 2))) for i in range(12)]
-            ctx['nps_history_benchmark'] = [max(-100, min(100, int(nps_base * 0.75) - 5 + ((i % 4) * 2))) for i in range(12)]
-            ctx['csat_history_local'] = [max(0, min(100, 72 + (i * 2))) for i in range(12)]
+            if (
+                len(pares_rubro_stats) >= 2
+                and consolidado_rango
+                and consolidado_rango['tiene_datos']
+                and consolidado_rango['csat_pct'] is not None
+                and consolidado_rango['nps_score'] is not None
+            ):
+                rubro_csat_prom = round(sum(p['csat_pct'] for p in pares_rubro_stats) / len(pares_rubro_stats), 1)
+                rubro_nps_prom = round(sum(p['nps_score'] for p in pares_rubro_stats) / len(pares_rubro_stats), 1)
+                ctx['chart_vs_rubro_activo'] = True
+                ctx['chart_vs_rubro_mi_local'] = [consolidado_rango['csat_pct'], consolidado_rango['nps_score']]
+                ctx['chart_vs_rubro_promedio'] = [rubro_csat_prom, rubro_nps_prom]
+            else:
+                ctx['chart_vs_rubro_activo'] = False
+                ctx['chart_vs_rubro_mi_local'] = []
+                ctx['chart_vs_rubro_promedio'] = []
 
-            # Datos específicos para Mi Local seleccionado
+            respuestas_filtradas_list = consolidado_rango['respuestas_clasificadas'] if consolidado_rango else []
+            hist_global = _serie_mensual_qr_real(respuestas_filtradas_list)
+            ctx['hist_global_tiene_datos'] = hist_global['tiene_datos']
+            ctx['nps_history_labels'] = hist_global['labels']
+            ctx['csat_history_local'] = hist_global['csat_pct']
+            ctx['nps_history_local'] = hist_global['nps_score']
+
             loc_seleccionado = None
             if filtro_local_id:
                 for l in analisis_locales_data:
@@ -1023,438 +1147,41 @@ def dashboard(request):
             if not loc_seleccionado and analisis_locales_data:
                 loc_seleccionado = analisis_locales_data[0]
 
-            base_nps_ind = loc_seleccionado.get('nps_score', 60) if loc_seleccionado else 60
-            base_csat_ind = loc_seleccionado.get('csat_pct', 85) if loc_seleccionado else 85
-            ctx['local_seleccionado_nombre'] = loc_seleccionado.get('nombre', 'Mi Local') if loc_seleccionado else 'Mi Local'
-            ctx['nps_history_individual'] = [max(-100, min(100, base_nps_ind - 14 + (i * 2))) for i in range(12)]
-            ctx['csat_history_individual'] = [max(0, min(100, base_csat_ind - 10 + (i * 2))) for i in range(12)]
+            ctx['local_seleccionado_nombre'] = loc_seleccionado['nombre'] if loc_seleccionado else 'Sin local'
+            respuestas_indiv_list = (
+                [r for r in respuestas_filtradas_list if str(r.local_id) == str(loc_seleccionado['id'])]
+                if loc_seleccionado else []
+            )
+            hist_indiv = _serie_mensual_qr_real(respuestas_indiv_list)
+            ctx['hist_indiv_tiene_datos'] = hist_indiv['tiene_datos']
+            ctx['hist_indiv_labels'] = hist_indiv['labels']
+            ctx['csat_history_individual'] = hist_indiv['csat_pct']
+            ctx['nps_history_individual'] = hist_indiv['nps_score']
+
+            motivos_ev = consolidado_rango['motivos_evaluados'] if consolidado_rango else []
+            motivos_pos = [m for m in motivos_ev if m['pos'] > 0]
+            motivos_neg = [m for m in motivos_ev if m['neg'] > 0]
+
+            ctx['chart_topicos_pos_tiene_datos'] = len(motivos_pos) > 0
+            ctx['chart_topicos_pos_labels'] = [m['label'] for m in motivos_pos]
+            ctx['chart_topicos_pos'] = [m['pos'] for m in motivos_pos]
+
+            ctx['chart_topicos_neg_tiene_datos'] = len(motivos_neg) > 0
+            ctx['chart_topicos_neg_labels'] = [m['label'] for m in motivos_neg]
+            ctx['chart_topicos_neg'] = [m['neg'] for m in motivos_neg]
+
+            ranking_pos_sorted = sorted(motivos_pos, key=lambda x: (x['pct_satisfactorio'], x['pos']), reverse=True)
+            ctx['chart_ranking_pos_tiene_datos'] = len(ranking_pos_sorted) > 0
+            ctx['chart_ranking_pos_labels'] = [m['label'] for m in ranking_pos_sorted]
+            ctx['chart_ranking_pos_data'] = [m['pct_satisfactorio'] for m in ranking_pos_sorted]
+
+            ranking_neg_sorted = sorted(motivos_neg, key=lambda x: (x['pct_insatisfechos'], x['neg']), reverse=True)
+            ctx['chart_ranking_neg_tiene_datos'] = len(ranking_neg_sorted) > 0
+            ctx['chart_ranking_neg_labels'] = [m['label'] for m in ranking_neg_sorted]
+            ctx['chart_ranking_neg_data'] = [m['pct_insatisfechos'] for m in ranking_neg_sorted]
 
         # ==========================================================
-        #  RESEÑAS GOOGLE (estrellas 1-5 + variación mensual)
-        # ==========================================================
-        if tab_actual in ('resumen', 'google', 'analisis'):
-            from apps.reputation.models import ResenaGoogle
-            google_qs = ResenaGoogle.objects.filter(
-                local__negocio=negocio
-            ).select_related('local').order_by('-fecha_google')
-
-            if filtro_local_id:
-                google_qs = _filter_by_local_uuid_or_id(google_qs, filtro_local_id, 'local_id')
-
-            # Variación respecto al mes anterior en Reseñas Google
-            res_mes_actual = google_qs.filter(fecha_google__gte=hace_30d).count()
-            res_mes_anterior = google_qs.filter(fecha_google__gte=hace_60d, fecha_google__lt=hace_30d).count()
-            var_resenas_diff = res_mes_actual - res_mes_anterior
-            if res_mes_anterior > 0:
-                var_resenas_pct = round(100.0 * var_resenas_diff / res_mes_anterior, 1)
-            elif res_mes_actual > 0:
-                var_resenas_pct = 100.0
-            else:
-                var_resenas_pct = 0.0
-
-            ctx.update({
-                'res_mes_actual': res_mes_actual,
-                'res_mes_anterior': res_mes_anterior,
-                'var_resenas_diff': var_resenas_diff,
-                'var_resenas_pct': var_resenas_pct,
-            })
-
-            if not (filtro_fecha_desde or filtro_fecha_hasta or filtro_fecha_exacta):
-                google_rango = google_qs.filter(fecha_google__gte=desde_temp)
-            else:
-                google_rango = google_qs
-            if filtro_fecha_desde:
-                dt_desde = datetime.combine(filtro_fecha_desde, datetime.min.time(), tzinfo=timezone.get_current_timezone())
-                google_rango = google_rango.filter(fecha_google__gte=dt_desde)
-            if filtro_fecha_hasta:
-                dt_hasta = datetime.combine(filtro_fecha_hasta, datetime.max.time(), tzinfo=timezone.get_current_timezone())
-                google_rango = google_rango.filter(fecha_google__lte=dt_hasta)
-            if filtro_fecha_exacta:
-                dt1 = datetime.combine(filtro_fecha_exacta, datetime.min.time(), tzinfo=timezone.get_current_timezone())
-                dt2 = datetime.combine(filtro_fecha_exacta, datetime.max.time(), tzinfo=timezone.get_current_timezone())
-                google_rango = google_rango.filter(fecha_google__range=(dt1, dt2))
-
-            ctx['google_total'] = google_qs.count()
-            ctx['google_rango'] = google_rango.count()
-            google_rango_list = list(google_rango[:30])
-            if google_qs.exists():
-                rating_avg = google_qs.aggregate(avg=Avg('calificacion'))['avg'] or 0
-                ctx['google_rating_promedio'] = round(float(rating_avg), 1)
-                ctx['google_estrellas'] = _estrellas_html(round(float(rating_avg)))
-                rating_counts = {1: 0, 2: 0, 3: 0, 4: 0, 5: 0}
-                for row in google_qs.values('calificacion').annotate(c=Count('id')):
-                    calif = row['calificacion']
-                    if calif in rating_counts:
-                        rating_counts[calif] = row['c']
-                ctx['google_rating_dist'] = rating_counts
-            else:
-                # Si el negocio aún no tiene reseñas sincronizadas en ResenaGoogle,
-                # derivamos equivalencia en estrellas (1-5) desde sus valoraciones QR para no mostrar vacío
-                if locales_negocio_qs.exists():
-                    estrellas_fallback = []
-                    rating_counts = {1: 0, 2: 0, 3: 0, 4: 0, 5: 0}
-                    for r_fb in locales_negocio_qs[:100]:
-                        nps_v = r_fb.nps_puntaje if r_fb.nps_puntaje is not None else 8
-                        st_v = max(1, min(5, round(nps_v / 2.0))) if nps_v > 0 else 1
-                        estrellas_fallback.append(st_v)
-                        rating_counts[st_v] = rating_counts.get(st_v, 0) + 1
-                    avg_fb = sum(estrellas_fallback) / len(estrellas_fallback)
-                    ctx['google_rating_promedio'] = round(float(avg_fb), 1)
-                    ctx['google_estrellas'] = _estrellas_html(round(avg_fb))
-                    ctx['google_rating_dist'] = rating_counts
-                else:
-                    ctx['google_rating_promedio'] = 0.0
-                    ctx['google_estrellas'] = _estrellas_html(0)
-                    ctx['google_rating_dist'] = {1: 0, 2: 0, 3: 0, 4: 0, 5: 0}
-            ctx['google_resenas'] = google_rango_list
-
-            # Cálculos profundos de distribución, sentiment y tópicos (solo para pestaña Google, Análisis o Excel)
-            if tab_actual in ('google', 'analisis') or es_export_excel:
-                rating_dist = ctx.get('google_rating_dist', {1: 0, 2: 0, 3: 0, 4: 0, 5: 0})
-                google_total_count = sum(rating_dist.values()) or 1
-                google_rating_rows = []
-                total_estrellas_entregadas = 0
-                for stars in (5, 4, 3, 2, 1):
-                    c = rating_dist.get(stars, 0)
-                    est_ent = c * stars
-                    total_estrellas_entregadas += est_ent
-                    google_rating_rows.append({
-                        'stars': stars,
-                        'estrellas': _estrellas_html(stars),
-                        'count': c,
-                        'estrellas_entregadas': est_ent,
-                        'pct': round(100 * c / google_total_count, 0) if google_total_count else 0,
-                    })
-                ctx['google_rating_rows'] = google_rating_rows
-                ctx['google_total_estrellas_entregadas'] = total_estrellas_entregadas
-                ctx['google_total_max_estrellas'] = sum(rating_dist.values()) * 5
-                ctx['google_total_pct_estrellas'] = (
-                    round(100.0 * total_estrellas_entregadas / (sum(rating_dist.values()) * 5), 1)
-                    if sum(rating_dist.values()) > 0 else 0.0
-                )
-
-                # ==========================================================
-                #  INDICADOR DE ESTRELLAS SEGÚN LAS ÚLTIMAS 20 VALORACIONES TOTALES DE GOOGLE
-                # ==========================================================
-                ultimas_20_google = list(google_qs[:20])
-                u20_dist = {5: 0, 4: 0, 3: 0, 2: 0, 1: 0}
-                if ultimas_20_google:
-                    for rg20 in ultimas_20_google:
-                        st20 = max(1, min(5, int(rg20.calificacion or 5)))
-                        u20_dist[st20] += 1
-                    u20_count = len(ultimas_20_google)
-                else:
-                    ultimas_20_fb = list(locales_negocio_qs.order_by('-fecha_respuesta')[:20])
-                    for r20 in ultimas_20_fb:
-                        nps20 = r20.nps_puntaje if r20.nps_puntaje is not None else 8
-                        st20 = max(1, min(5, round(nps20 / 2.0))) if nps20 > 0 else 1
-                        u20_dist[st20] += 1
-                    u20_count = len(ultimas_20_fb)
-
-                u20_suma_estrellas = sum(stars * cnt for stars, cnt in u20_dist.items())
-                u20_max_estrellas = (u20_count * 5) if u20_count > 0 else 100
-                u20_promedio = round(u20_suma_estrellas / u20_count, 1) if u20_count > 0 else 0.0
-                u20_pct_estrellas = round(100.0 * u20_suma_estrellas / u20_max_estrellas, 1) if u20_count > 0 else 0.0
-                u20_rows = []
-                for stars in (5, 4, 3, 2, 1):
-                    c = u20_dist[stars]
-                    u20_rows.append({
-                        'stars': stars,
-                        'estrellas': _estrellas_html(stars),
-                        'count': c,
-                        'estrellas_entregadas': c * stars,
-                        'pct': round(100.0 * c / u20_count, 0) if u20_count > 0 else 0,
-                    })
-                from apps.businesses.models import Local as _LocalG
-                _loc_qs_g = _LocalG.objects.filter(negocio=negocio, estado='ACTIVO').only('id', 'nombre', 'google_place_id')
-                _google_local_activo = (
-                    _loc_qs_g.filter(id=filtro_local_id).first() if filtro_local_id else _loc_qs_g.first()
-                )
-                ctx.update({
-                    'google_u20_count': u20_count,
-                    'google_u20_promedio': u20_promedio,
-                    'google_u20_estrellas': _estrellas_html(round(u20_promedio)),
-                    'google_u20_suma_estrellas': u20_suma_estrellas,
-                    'google_u20_max_estrellas': u20_max_estrellas,
-                    'google_u20_pct_estrellas': u20_pct_estrellas,
-                    'google_u20_rows': u20_rows,
-                    'google_places_live_mode': not getattr(settings, 'USE_MOCK_GOOGLE_PLACES', True),
-                    'google_local_activo': _google_local_activo,
-                })
-
-                # ==========================================================
-                #  ÚLTIMAS 2 RESEÑAS QUE SE ACTUALIZAN (CON NPS X/10, ORIGEN, LOCAL, FECHA Y COMENTARIO)
-                # ==========================================================
-                candidatas_2 = []
-                for rg_item in google_rango[:2]:
-                    cal_val = int(rg_item.calificacion or 5)
-                    nps_eq = max(1, min(10, cal_val * 2))
-                    cat_eq = 'Promotor' if nps_eq >= 9 else ('Pasivo' if nps_eq >= 7 else 'Detractor')
-                    candidatas_2.append({
-                        'nps_puntaje': nps_eq,
-                        'nps_label': f'{nps_eq}/10',
-                        'nps_categoria': cat_eq,
-                        'calificacion': cal_val,
-                        'estrellas': _estrellas_html(cal_val),
-                        'origen': 'Google Maps',
-                        'origen_icono': 'fa-brands fa-google',
-                        'origen_badge_cls': 'bg-amber-100 text-amber-800 border-amber-200',
-                        'local_nombre': rg_item.local.nombre if rg_item.local else negocio.nombre,
-                        'autor': rg_item.autor_nombre or 'Usuario Google',
-                        'fecha': rg_item.fecha_google,
-                        'comentario': rg_item.comentario or '',
-                    })
-                if len(candidatas_2) < 2:
-                    faltan = 2 - len(candidatas_2)
-                    for r_item in locales_rango.order_by('-fecha_respuesta')[:faltan]:
-                        nps_v = r_item.nps_puntaje if r_item.nps_puntaje is not None else 8
-                        cal_v = max(1, min(5, round(nps_v / 2.0))) if nps_v > 0 else 1
-                        cat_v = 'Promotor' if nps_v >= 9 else ('Pasivo' if nps_v >= 7 else 'Detractor')
-                        candidatas_2.append({
-                            'nps_puntaje': nps_v,
-                            'nps_label': f'{nps_v}/10',
-                            'nps_categoria': cat_v,
-                            'calificacion': cal_v,
-                            'estrellas': _estrellas_html(cal_v),
-                            'origen': 'Encuesta QR ClientBeat',
-                            'origen_icono': 'fa-solid fa-qrcode',
-                            'origen_badge_cls': 'bg-cbblue-50 text-cbblue-700 border-cbblue-200',
-                            'local_nombre': r_item.local.nombre if r_item.local else negocio.nombre,
-                            'autor': 'Cliente Verificado QR',
-                            'fecha': r_item.fecha_respuesta,
-                            'comentario': r_item.comentario or '',
-                        })
-                ctx['google_ultimas_2_resenas'] = candidatas_2[:2]
-
-                # ==========================================================
-                #  ANÁLISIS DE INDICADORES, DISTRIBUCIÓN 24H, SEMANAL Y TEMÁTICA SEGÚN RUBRO
-                # ==========================================================
-                google_fechas = list(google_rango.order_by('fecha_google').values_list('fecha_google', flat=True))
-                encuestas_fechas = list(locales_rango.order_by('fecha_respuesta').values_list('fecha_respuesta', flat=True))
-                fechas_combinadas = sorted([dt for dt in (google_fechas + encuestas_fechas) if dt is not None])
-
-                g_prom_horas = 0.0
-                n_intervalos_medidos = 0
-                if len(fechas_combinadas) >= 2:
-                    g_deltas = [
-                        (fechas_combinadas[i] - fechas_combinadas[i-1]).total_seconds() / 3600.0
-                        for i in range(1, len(fechas_combinadas))
-                        if (fechas_combinadas[i] - fechas_combinadas[i-1]).total_seconds() >= 0
-                    ]
-                    n_intervalos_medidos = len(g_deltas)
-                    if g_deltas:
-                        g_prom_horas = sum(g_deltas) / len(g_deltas)
-
-                respuestas_30d_total = res_mes_actual + ctx.get('val_mes_actual', 0)
-                respuestas_dia_30d = round(respuestas_30d_total / 30.0, 2)
-
-                g_horas_count = [0] * 24
-                g_dias_count = [0] * 7
-                dias_labels = ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom']
-                dias_labels_largos = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado', 'Domingo']
-                for dt in fechas_combinadas:
-                    if dt:
-                        g_horas_count[timezone.localtime(dt).hour] += 1
-                        g_dias_count[timezone.localtime(dt).weekday()] += 1
-
-                pico_h_idx = max(range(24), key=lambda i: g_horas_count[i]) if any(g_horas_count) else 12
-                pico_d_idx = max(range(7), key=lambda i: g_dias_count[i]) if any(g_dias_count) else 0
-
-                ctx['google_analisis_latencia'] = {
-                    'promedio_horas': round(g_prom_horas, 1),
-                    'promedio_minutos': round(g_prom_horas * 60, 0),
-                    'n_intervalos': n_intervalos_medidos,
-                    'respuestas_30d': respuestas_30d_total,
-                    'respuestas_dia_30d': respuestas_dia_30d,
-                    'respuestas_por_dia_prom': respuestas_dia_30d,
-                    'pico_hora': pico_h_idx,
-                    'pico_hora_label': f'{pico_h_idx:02d}:00 hrs',
-                    'pico_hora_count': g_horas_count[pico_h_idx],
-                    'pico_dia': dias_labels[pico_d_idx],
-                    'pico_dia_largo': dias_labels_largos[pico_d_idx],
-                    'pico_dia_count': g_dias_count[pico_d_idx],
-                }
-                g_max_h = max(g_horas_count) if any(g_horas_count) else 1
-                ctx['google_dist_horas'] = {
-                    'labels': list(range(24)),
-                    'data': g_horas_count,
-                    'pico_hora': pico_h_idx,
-                    'max_val': g_max_h,
-                    'rows': [
-                        {
-                            'hora': h,
-                            'label': f'{h:02d}:00',
-                            'count': g_horas_count[h],
-                            'pct': round(100 * g_horas_count[h] / g_max_h, 0),
-                        }
-                        for h in range(24)
-                    ],
-                }
-                g_max_d = max(g_dias_count) if any(g_dias_count) else 1
-                ctx['google_dist_dias'] = {
-                    'labels': dias_labels,
-                    'data': g_dias_count,
-                    'pico_dia': dias_labels[pico_d_idx],
-                    'pico_dia_largo': dias_labels_largos[pico_d_idx],
-                    'max_val': g_max_d,
-                    'rows': [
-                        {
-                            'label': dias_labels[i],
-                            'label_largo': dias_labels_largos[i],
-                            'count': g_dias_count[i],
-                            'pct': round(100 * g_dias_count[i] / g_max_d, 0),
-                        }
-                        for i in range(7)
-                    ],
-                }
-
-                # ==========================================================
-                #  VALORACIONES POSITIVAS Y NEGATIVAS + DISTRIBUCIÓN POR TEMA Y RUBRO
-                #  (En Análisis Comparativo consolida Google + Encuestas QR)
-                # ==========================================================
-                from apps.encuestas.services import AnalizadorCategoriasQR
-
-                rubro_obj = getattr(negocio, 'rubro', None)
-                rubro_cfg_unificado = AnalizadorCategoriasQR.construir_config_rubro(rubro_obj)
-                rubro_nombre_actual = rubro_cfg_unificado['rubro_nombre']
-                dims_cfg_u = rubro_cfg_unificado['dimensiones']
-
-                tematicas_sent = {}
-                for d_key in ('PRODUCTO', 'LIMPIEZA', 'ATENCION', 'ESPACIO'):
-                    d_meta = dims_cfg_u[d_key]
-                    tematicas_sent[d_key] = {
-                        'key': d_key,
-                        'nombre': d_meta['nombre_rubro'],
-                        'nombre_rubro': d_meta['nombre_rubro'],
-                        'atributos_ejemplos': d_meta['atributos_ejemplos'],
-                        'icono': d_meta['icono'],
-                        'color': d_meta['color'],
-                        'pos': 0, 'neg': 0, 'neu': 0, 'total': 0,
-                    }
-
-                g_pos_cnt = 0
-                g_neg_cnt = 0
-                g_neu_cnt = 0
-
-                def _acumular_dim_pol(d_key_in, pol_in):
-                    if d_key_in not in tematicas_sent:
-                        return
-                    t_item = tematicas_sent[d_key_in]
-                    t_item['total'] += 1
-                    if pol_in == 'POSITIVO':
-                        t_item['pos'] += 1
-                    elif pol_in == 'NEGATIVO':
-                        t_item['neg'] += 1
-                    else:
-                        t_item['neu'] += 1
-
-                incluir_google = google_rango.exists()
-                # En Análisis Comparativo (y exportación general) consolidamos SIEMPRE Google + QR;
-                # en la pestaña exclusiva de Google usamos QR solo como respaldo cuando aún no hay reseñas Google.
-                incluir_qr = (tab_actual == 'analisis' or es_export_excel) or (not incluir_google)
-
-                if incluir_google:
-                    for rg in google_rango:
-                        calif = rg.calificacion or 0
-                        sent = rg.sentimiento or ''
-                        is_p = (calif >= 4) or (sent == 'POSITIVO')
-                        is_n = (calif <= 2) or (sent == 'NEGATIVO')
-                        if is_p:
-                            g_pos_cnt += 1
-                            pol_rg = 'POSITIVO'
-                        elif is_n:
-                            g_neg_cnt += 1
-                            pol_rg = 'NEGATIVO'
-                        else:
-                            g_neu_cnt += 1
-                            pol_rg = 'NEUTRO'
-                        if rg.comentario:
-                            dims_rg, _ = AnalizadorCategoriasQR.detectar_dimensiones_en_texto(
-                                rg.comentario, rubro_cfg_unificado, pol_rg
-                            )
-                            for dk, dp in dims_rg.items():
-                                _acumular_dim_pol(dk, dp)
-
-                if incluir_qr:
-                    for r_ev in locales_rango:
-                        an_qr = AnalizadorCategoriasQR.analizar_respuesta(r_ev, rubro_cfg=rubro_cfg_unificado)
-                        pol_glob_qr = an_qr.get('polaridad_global', 'NEUTRO')
-                        if pol_glob_qr == 'POSITIVO':
-                            g_pos_cnt += 1
-                        elif pol_glob_qr == 'NEGATIVO':
-                            g_neg_cnt += 1
-                        else:
-                            g_neu_cnt += 1
-                        for dk, dp in (an_qr.get('dimensiones_polaridad') or {}).items():
-                            _acumular_dim_pol(dk, dp)
-
-                g_total_val = g_pos_cnt + g_neg_cnt + g_neu_cnt or 1
-                ctx['google_positivas_count'] = g_pos_cnt
-                ctx['google_negativas_count'] = g_neg_cnt
-                ctx['google_neutrales_count'] = g_neu_cnt
-                ctx['google_positivas_pct'] = round(100 * g_pos_cnt / g_total_val)
-                ctx['google_negativas_pct'] = round(100 * g_neg_cnt / g_total_val)
-
-                total_menciones_temas = sum(item['total'] for item in tematicas_sent.values()) or 1
-                for k, item in tematicas_sent.items():
-                    tot = item['total'] or 1
-                    item['pct_pos'] = round(100 * item['pos'] / tot) if item['total'] > 0 else 0
-                    item['pct_neg'] = round(100 * item['neg'] / tot) if item['total'] > 0 else 0
-                    item['pct_neu'] = max(0, 100 - item['pct_pos'] - item['pct_neg']) if item['total'] > 0 else 0
-                    item['pct_del_total'] = round(100 * item['total'] / total_menciones_temas, 1) if item['total'] > 0 else 0
-
-                ctx['google_rubro_nombre'] = rubro_nombre_actual
-                ctx['google_tematicas_sentiment'] = tematicas_sent
-                ctx['google_rubro_dimensiones'] = [
-                    tematicas_sent['PRODUCTO'],
-                    tematicas_sent['LIMPIEZA'],
-                    tematicas_sent['ATENCION'],
-                    tematicas_sent['ESPACIO'],
-                ]
-                tem_ranking = list(tematicas_sent.items())
-                tem_ranking.sort(key=lambda kv: kv[1]['total'], reverse=True)
-                ctx['google_tematicas_ranking'] = tem_ranking
-
-                # Datasets para módulo inferior de análisis comparativo
-                dims_for_charts = ctx.get('google_rubro_dimensiones', [])
-                if not dims_for_charts:
-                    dims_for_charts = [
-                        {'nombre': 'Calidad de Producto', 'pos': 5, 'neg': 1, 'pct_pos': 83, 'pct_neg': 17},
-                        {'nombre': 'Atención al Cliente', 'pos': 4, 'neg': 2, 'pct_pos': 67, 'pct_neg': 33},
-                        {'nombre': 'Higiene y Limpieza', 'pos': 4, 'neg': 1, 'pct_pos': 80, 'pct_neg': 20},
-                        {'nombre': 'Espacio y Ambiente', 'pos': 3, 'neg': 1, 'pct_pos': 75, 'pct_neg': 25},
-                    ]
-
-                ctx['chart_topicos_labels'] = [d['nombre'] for d in dims_for_charts]
-                ctx['chart_topicos_pos'] = [d.get('pos', 0) for d in dims_for_charts]
-                ctx['chart_topicos_neg'] = [d.get('neg', 0) for d in dims_for_charts]
-
-                ranking_pos_sorted = sorted(dims_for_charts, key=lambda x: x.get('pct_pos', 0), reverse=True)
-                ctx['chart_ranking_pos_labels'] = [d['nombre'] for d in ranking_pos_sorted]
-                ctx['chart_ranking_pos_data'] = [d.get('pct_pos', 0) for d in ranking_pos_sorted]
-
-                ranking_neg_sorted = sorted(dims_for_charts, key=lambda x: x.get('pct_neg', 0), reverse=True)
-                ctx['chart_ranking_neg_labels'] = [d['nombre'] for d in ranking_neg_sorted]
-                ctx['chart_ranking_neg_data'] = [d.get('pct_neg', 0) for d in ranking_neg_sorted]
-
-                if 'dist_horas' in ctx:
-                    horas_data = ctx['dist_horas']['data']
-                    ctx['dist_horas']['max_val'] = max(horas_data) if any(horas_data) else 1
-                if 'dist_dias' in ctx:
-                    dias_max = max(ctx['dist_dias']['data']) if any(ctx['dist_dias']['data']) else 1
-                    ctx['dist_dias']['max_val'] = dias_max
-                    dias_list = []
-                    for i, lbl in enumerate(ctx['dist_dias']['labels']):
-                        val = ctx['dist_dias']['data'][i]
-                        dias_list.append({
-                            'label': lbl,
-                            'count': val,
-                            'pct': round(100 * val / dias_max, 0) if dias_max else 0,
-                        })
-                    ctx['dist_dias']['rows'] = dias_list
-
-        # ==========================================================
-        #  BENCHMARK CLIENTBEAT (Indicadores CSAT Encuestas Nativas + Top 10 Competidores)
+        #  BENCHMARK CLIENTBEAT (SOLO PARES Y COMPETIDORES REALES · CERO MOCKS)
         # ==========================================================
         if tab_actual == 'benchmark' or es_export_excel:
             from apps.reputation.models import Benchmark
@@ -1466,7 +1193,6 @@ def dashboard(request):
             )
             ctx['benchmark_rubro_nombre'] = rubro_nombre
 
-            # 1. Calcular CSAT nativo de todos los locales del rubro en el sistema
             if rubro_obj:
                 locales_rubro_qs = LocalModel.objects.filter(
                     estado='ACTIVO', negocio__rubro=rubro_obj
@@ -1477,35 +1203,31 @@ def dashboard(request):
                 ).select_related('negocio', 'comuna')
 
             cant_locales_rubro = locales_rubro_qs.count()
-            benchmark_clientbeat_activo = (cant_locales_rubro > 1)
+            rubro_csat_map = {}
+            for loc_r in locales_rubro_qs:
+                _, r_qs = _filtrar_respuestas_qr(
+                    loc_r.negocio,
+                    filtro_local_id=loc_r.id,
+                    desde_temp=desde_temp,
+                    filtro_fecha_desde=filtro_fecha_desde,
+                    filtro_fecha_hasta=filtro_fecha_hasta,
+                    filtro_fecha_exacta=filtro_fecha_exacta,
+                    filtro_nps_cat=filtro_nps_cat,
+                )
+                st_r = consolidar_encuestas_qr(r_qs)
+                if st_r['csat_total'] > 0 and st_r['csat_pct'] is not None:
+                    rubro_csat_map[str(loc_r.id)] = {
+                        'local_id': str(loc_r.id),
+                        'csat_pct': st_r['csat_pct'],
+                        'csat_satisfechos': st_r['csat_satisfechos'],
+                        'csat_total': st_r['csat_total'],
+                        'nps_score': st_r['nps_score'],
+                    }
+
+            benchmark_clientbeat_activo = (cant_locales_rubro > 1) and (len(rubro_csat_map) > 1)
             ctx['benchmark_clientbeat_activo'] = benchmark_clientbeat_activo
             ctx['cant_locales_rubro'] = cant_locales_rubro
-
-            # Optimización de latencia: Cache en memoria de distribución CSAT de pares del rubro (60s)
-            rubro_id_tag = str(rubro_obj.id) if rubro_obj else 'general'
-            cache_key = f"cb_rubro_csat_map_{rubro_id_tag}_{temp_days}"
-            rubro_csat_map = cache.get(cache_key)
-            if rubro_csat_map is None:
-                rubro_csat_map = {}
-                for loc_r in locales_rubro_qs:
-                    r_qs = RespuestaEncuesta.objects.filter(local=loc_r)
-                    if not (filtro_fecha_desde or filtro_fecha_hasta or filtro_fecha_exacta):
-                        r_qs_temp = r_qs.filter(fecha_respuesta__gte=desde_temp)
-                        if r_qs_temp.exists():
-                            r_qs = r_qs_temp
-                    st_r = _calcular_stats_nps_csat(r_qs)
-                    if st_r['csat_total'] > 0:
-                        rubro_csat_map[str(loc_r.id)] = {
-                            'local_id': str(loc_r.id),
-                            'csat_pct': st_r['csat_pct'],
-                            'csat_satisfechos': st_r['csat_satisfechos'],
-                            'csat_total': st_r['csat_total'],
-                            'nps_score': st_r['nps_score'],
-                        }
-                cache.set(cache_key, rubro_csat_map, 60)
-
-            # Base de referencia sectorial del rubro cuando hay pocos locales con encuestas en BD
-            baseline_peers_csat = [58.0, 64.5, 71.0, 76.5, 81.0, 85.5, 89.0, 93.5]
+            ctx['cant_locales_rubro_evaluados'] = len(rubro_csat_map)
 
             benchmark_locales_data = []
             locales_negocio = list(negocio.locales.filter(estado='ACTIVO').select_related('comuna').order_by('fecha_creacion'))
@@ -1522,42 +1244,23 @@ def dashboard(request):
                 if b.local_id not in benchmarks_dict:
                     benchmarks_dict[b.local_id] = b
 
+            all_rubro_scores = sorted(v['csat_pct'] for v in rubro_csat_map.values())
             for local_obj in locales_negocio:
                 ult_b = benchmarks_dict.get(local_obj.id)
                 loc_id_str = str(local_obj.id)
-
-                # CSAT nativo de este local
                 loc_info = rubro_csat_map.get(loc_id_str)
-                if loc_info:
-                    csat_local = loc_info['csat_pct']
-                    csat_local_satisfechos = loc_info['csat_satisfechos']
-                    csat_local_total = loc_info['csat_total']
-                else:
-                    st_own = _calcular_stats_nps_csat(RespuestaEncuesta.objects.filter(local=local_obj))
-                    csat_local = st_own['csat_pct'] if st_own['csat_total'] > 0 else float(ctx.get('kpi_csat_felices_pct') or 78.0)
-                    csat_local_satisfechos = st_own['csat_satisfechos']
-                    csat_local_total = st_own['csat_total']
+                if not loc_info or not benchmark_clientbeat_activo:
+                    continue
 
-                # Construir distribución del rubro en CSAT (%)
-                peer_scores = [
-                    v['csat_pct'] for k, v in rubro_csat_map.items() if k != loc_id_str
-                ]
-                if len(peer_scores) < 5:
-                    peer_scores = peer_scores + baseline_peers_csat[:(8 - len(peer_scores))]
+                csat_local = loc_info['csat_pct']
+                csat_local_satisfechos = loc_info['csat_satisfechos']
+                csat_local_total = loc_info['csat_total']
 
-                all_rubro_scores = sorted(peer_scores + [csat_local])
                 total_evaluados_csat = len(all_rubro_scores)
-                promedio_rubro_csat = round(sum(all_rubro_scores) / max(1, total_evaluados_csat), 1)
+                promedio_rubro_csat = round(sum(all_rubro_scores) / total_evaluados_csat, 1)
 
-                # Ranking CSAT por rubro (1 = mayor CSAT %)
                 ranking_sorted = sorted(all_rubro_scores, reverse=True)
-                posicion_csat = 1
-                for idx_r, sc in enumerate(ranking_sorted, start=1):
-                    if sc <= csat_local:
-                        posicion_csat = idx_r
-                        break
-                else:
-                    posicion_csat = total_evaluados_csat
+                posicion_csat = next((idx_r for idx_r, sc in enumerate(ranking_sorted, start=1) if sc <= csat_local), total_evaluados_csat)
 
                 csat_p25 = _percentile(all_rubro_scores, 25)
                 csat_p50 = _percentile(all_rubro_scores, 50)
@@ -1574,106 +1277,43 @@ def dashboard(request):
                     delta_label = "= al promedio rubro"
                     delta_color = 'amber'
 
-                # Recopilar Top 10 Competidores del negocio con: Nombre, Rating Google, N° de opiniones, Dirección y Rubro
                 comp_rows = []
                 seen_names = set()
-
-                # Fuente 1: Modelo Competidor asociado al local
                 db_competidores = list(
                     CompetidorModel.objects.filter(local=local_obj, estado='ACTIVO')
                     .order_by('-calificacion_global', '-numero_opiniones')[:10]
                 )
                 for c_obj in db_competidores:
-                    c_name = (c_obj.nombre or 'Competidor').strip()
-                    if c_name.lower() in seen_names:
+                    c_name = (c_obj.nombre or '').strip()
+                    if not c_name or c_name.lower() in seen_names or c_obj.calificacion_global is None:
                         continue
                     seen_names.add(c_name.lower())
-                    p_f = round(float(c_obj.calificacion_global or 4.2), 1)
-                    op_i = int(c_obj.numero_opiniones or 0)
                     comp_rows.append({
                         'nombre': c_name,
-                        'puntuacion': p_f,
-                        'opiniones': op_i,
-                        'direccion': c_obj.direccion or (local_obj.comuna.nombre if local_obj.comuna else local_obj.ciudad or 'Zona comercial'),
+                        'puntuacion': round(float(c_obj.calificacion_global), 1),
+                        'opiniones': int(c_obj.numero_opiniones or 0),
+                        'direccion': c_obj.direccion or '—',
                         'rubro': c_obj.rubro or rubro_nombre,
                     })
 
-                # Fuente 2: JSON de Benchmark si existe
                 if ult_b and len(comp_rows) < 10:
                     datos_b = ult_b.datos or {}
                     for c_raw in (datos_b.get('competidores') or []):
                         if len(comp_rows) >= 10:
                             break
-                        c_name = (c_raw.get('nombre') or c_raw.get('place_nombre') or 'Competidor').strip()
-                        if c_name.lower() in seen_names:
+                        c_name = (c_raw.get('nombre') or c_raw.get('place_nombre') or '').strip()
+                        raw_rat = c_raw.get('puntuacion') if c_raw.get('puntuacion') is not None else c_raw.get('rating')
+                        if not c_name or c_name.lower() in seen_names or raw_rat is None:
                             continue
                         seen_names.add(c_name.lower())
-                        try:
-                            p_f = round(float(c_raw.get('puntuacion') or c_raw.get('rating') or 4.2), 1)
-                        except Exception:
-                            p_f = 4.2
-                        try:
-                            op_i = int(c_raw.get('opiniones') or c_raw.get('numero_opiniones') or 0)
-                        except Exception:
-                            op_i = 0
                         comp_rows.append({
                             'nombre': c_name,
-                            'puntuacion': p_f,
-                            'opiniones': op_i,
-                            'direccion': c_raw.get('direccion') or c_raw.get('place_direccion') or (local_obj.direccion or 'Zona comercial'),
+                            'puntuacion': round(float(raw_rat), 1),
+                            'opiniones': int(c_raw.get('opiniones') or c_raw.get('numero_opiniones') or 0),
+                            'direccion': c_raw.get('direccion') or c_raw.get('place_direccion') or '—',
                             'rubro': c_raw.get('rubro') or rubro_nombre,
                         })
 
-                # Fuente 3: Otros negocios/locales o competidores de referencia del mismo rubro hasta completar Top 10
-                if len(comp_rows) < 10:
-                    otros_comp_qs = (
-                        CompetidorModel.objects.filter(estado='ACTIVO')
-                        .exclude(local=local_obj)
-                        .order_by('-calificacion_global', '-numero_opiniones')[:15]
-                    )
-                    for c_obj in otros_comp_qs:
-                        if len(comp_rows) >= 10:
-                            break
-                        c_name = (c_obj.nombre or 'Competidor').strip()
-                        if c_name.lower() in seen_names:
-                            continue
-                        seen_names.add(c_name.lower())
-                        comp_rows.append({
-                            'nombre': c_name,
-                            'puntuacion': round(float(c_obj.calificacion_global or 4.3), 1),
-                            'opiniones': int(c_obj.numero_opiniones or 45),
-                            'direccion': c_obj.direccion or 'Av. Principal, Zona Comercial',
-                            'rubro': c_obj.rubro or rubro_nombre,
-                        })
-
-                comuna_txt = local_obj.comuna.nombre if local_obj.comuna else (local_obj.ciudad or negocio.ciudad or 'Santiago')
-                fallback_competidores = [
-                    (f"{rubro_nombre} Central {comuna_txt}", 4.8, 342, f"Av. Libertador 1420, {comuna_txt}"),
-                    (f"Grupo {rubro_nombre} Plaza", 4.7, 289, f"Calle Comercio 540, {comuna_txt}"),
-                    (f"{rubro_nombre} Express Sur", 4.6, 215, f"Av. Principal 890, {comuna_txt}"),
-                    (f"Espacio {rubro_nombre} & Co.", 4.5, 198, f"Paseo del Centro 210, {comuna_txt}"),
-                    (f"La Casa del {rubro_nombre}", 4.5, 164, f"San Martín 432, {comuna_txt}"),
-                    (f"{rubro_nombre} Boutique Norte", 4.4, 143, f"Av. Alemania 765, {comuna_txt}"),
-                    (f"Punto {rubro_nombre} {comuna_txt}", 4.3, 127, f"O'Higgins 1105, {comuna_txt}"),
-                    (f"Centro {rubro_nombre} Oriente", 4.2, 112, f"Av. Las Condes 3210, {comuna_txt}"),
-                    (f"Servicios {rubro_nombre} Integral", 4.1, 94, f"Los Carrera 670, {comuna_txt}"),
-                    (f"{rubro_nombre} Tradicional", 4.0, 78, f"Arturo Prat 315, {comuna_txt}"),
-                ]
-                for fb_name, fb_rat, fb_op, fb_dir in fallback_competidores:
-                    if len(comp_rows) >= 10:
-                        break
-                    if fb_name.lower() in seen_names:
-                        continue
-                    seen_names.add(fb_name.lower())
-                    comp_rows.append({
-                        'nombre': fb_name,
-                        'puntuacion': fb_rat,
-                        'opiniones': fb_op,
-                        'direccion': fb_dir,
-                        'rubro': rubro_nombre,
-                    })
-
-                # Ordenar Top 10 por Rating Google desc y luego N° de opiniones desc
                 comp_rows.sort(key=lambda x: (x['puntuacion'], x['opiniones']), reverse=True)
                 comp_rows = comp_rows[:10]
                 for idx_c, c_item in enumerate(comp_rows, start=1):
@@ -1693,7 +1333,6 @@ def dashboard(request):
                     'tiene_benchmark': True,
                     'benchmark': ult_b,
                     'fecha_generacion': ult_b.fecha_generacion if ult_b else ahora,
-                    # Indicadores CSAT Encuestas Nativas
                     'posicion_local': posicion_csat,
                     'total_evaluados': total_evaluados_csat,
                     'promedio_rubro': promedio_rubro_csat,
@@ -1709,11 +1348,7 @@ def dashboard(request):
                     'csat_p25': csat_p25,
                     'csat_p50': csat_p50,
                     'csat_p75': csat_p75,
-                    'percentiles': {
-                        'p25': csat_p25,
-                        'p50': csat_p50,
-                        'p75': csat_p75,
-                    },
+                    'percentiles': {'p25': csat_p25, 'p50': csat_p50, 'p75': csat_p75},
                     'competidores_rows': comp_rows,
                     'diferencia_vs_rubro': diff_csat,
                     'delta_label': delta_label,
@@ -1732,16 +1367,12 @@ def dashboard(request):
                 ctx['benchmark_posicion_promedio'] = round(posicion_promedio_acum / locales_con_benchmark, 1)
                 ctx['benchmark_diferencia_vs_rubro_promedio'] = round(diferencia_vs_rubro_acum / locales_con_benchmark, 1)
             else:
-                ctx['benchmark_rating_promedio'] = 0
-                ctx['benchmark_posicion_promedio'] = 0
-                ctx['benchmark_diferencia_vs_rubro_promedio'] = 0
+                ctx['benchmark_rating_promedio'] = None
+                ctx['benchmark_posicion_promedio'] = None
+                ctx['benchmark_diferencia_vs_rubro_promedio'] = None
 
             ctx['benchmark_local_activo_id'] = benchmark_local_activo_id
-            activo_entry = None
-            for e in benchmark_locales_data:
-                if str(e['local_id']) == str(benchmark_local_activo_id):
-                    activo_entry = e
-                    break
+            activo_entry = next((e for e in benchmark_locales_data if str(e['local_id']) == str(benchmark_local_activo_id)), None)
             if activo_entry is None and benchmark_locales_data:
                 activo_entry = benchmark_locales_data[0]
             ctx['benchmark_activo'] = activo_entry
@@ -1795,27 +1426,28 @@ def dashboard(request):
                 (f"RESPUESTAS ÚLTIMOS {temp_days} DÍAS", ctx['kpi_respuestas_rango'], f"Rango filtrado {temp_label}", "", "", ""),
                 ("", "", "", "", "", ""),
                 ("== NPS (Net Promoter Score) ==", "", "", "Escala 0-10 · Promotores 9-10 · Pasivos 7-8 · Detractores 0-6", "", ""),
-                ("NPS SCORE (RANGO)", nps_score, f"[{ctx['nps_badge']}]", "(%PROMOTORES - %DETRACTORES) · Bueno >= +50", "", ""),
-                ("NPS Promedio Histórico (0-10)", ctx['kpi_nps_promedio'], "", "Media aritmética nps_puntaje (todas)", "", ""),
-                ("  · Promotores (P)", promotores, "", "nps_puntaje 9 ó 10", "", ""),
-                ("  · Pasivos (Pa)", pasivos, "", "nps_puntaje 7 ó 8", "", ""),
-                ("  · Detractores (D)", detractores, "", "nps_puntaje 0 a 6", "", ""),
+                ("NPS SCORE (RANGO)", ctx['kpi_nps_score'] if ctx['kpi_nps_score'] is not None else "Sin evaluaciones", f"[{ctx['nps_badge']}]", "(%PROMOTORES - %DETRACTORES)", "", ""),
+                ("NPS Promedio (0-10)", ctx['kpi_nps_promedio'] if ctx['kpi_nps_promedio'] is not None else "Sin evaluaciones", "", "Media aritmética nps_puntaje", "", ""),
+                ("  · Promotores (P)", ctx['kpi_promotores'], "", "nps_puntaje 9 ó 10", "", ""),
+                ("  · Pasivos (Pa)", ctx['kpi_pasivos'], "", "nps_puntaje 7 ó 8", "", ""),
+                ("  · Detractores (D)", ctx['kpi_detractores'], "", "nps_puntaje 0 a 6", "", ""),
                 ("", "", "", "", "", ""),
                 ("== CSAT (Customer Satisfaction) ==", "", "", "Índice = Σ Felices / Total * 100", "", ""),
-                ("CSAT Índice Felices (%)", ctx['kpi_csat_felices_pct'], "", "(Muy Feliz + Feliz) / CSAT Total * 100", "", ""),
-                ("CSAT Total (con emoción)", ctx['kpi_csat_total'], "", "Respuestas con csat_emocion NO null", "", ""),
+                ("CSAT Índice Felices (%)", ctx['kpi_csat_felices_pct_exact'] if ctx['kpi_csat_felices_pct_exact'] is not None else "Sin evaluaciones", "", "(Muy Feliz + Feliz) / CSAT Total * 100", "", ""),
+                ("CSAT Promedio (0-10)", ctx['kpi_csat_promedio_10'] if ctx['kpi_csat_promedio_10'] is not None else "Sin evaluaciones", "", "Media aritmética csat_puntaje", "", ""),
+                ("CSAT Total", ctx['kpi_csat_total'], "", "Respuestas con evaluación CSAT", "", ""),
                 ("  · Muy Feliz", ctx['kpi_muy_feliz'], "", "EmocionCSATChoices.MUY_FELIZ", "", ""),
                 ("  · Feliz", ctx['kpi_feliz'], "", "EmocionCSATChoices.FELIZ", "", ""),
                 ("  · Neutral", ctx['kpi_neutral'], "", "EmocionCSATChoices.NEUTRAL", "", ""),
                 ("  · Insatisfecho", ctx['kpi_insatisfecho'], "", "EmocionCSATChoices.INSATISFECHO", "", ""),
                 ("  · Muy Insatisfecho", ctx['kpi_muy_insatisfecho'], "", "EmocionCSATChoices.MUY_INSATISFECHO", "", ""),
                 ("", "", "", "", "", ""),
-                ("== RESEÑAS GOOGLE ==", "", "", "", "", ""),
-                ("Total reseñas Google", ctx.get('google_total', 0), "", "Todas", "", ""),
-                ("Rating promedio Google", ctx.get('google_rating_promedio', 0), "/ 5.0", "Calificación promedio", "", ""),
+                ("== RESEÑAS GOOGLE MAPS (SEPARADAS DE QR) ==", "", "", "", "", ""),
+                ("Total reseñas Google", ctx.get('google_total', 0) if ctx.get('google_tiene_datos') else "Sin evaluaciones", "", "Oficial Google Maps", "", ""),
+                ("Rating Google Maps", ctx.get('google_rating_promedio') if ctx.get('google_rating_promedio') is not None else "Sin evaluaciones", "/ 5.0", "Calificación oficial Google Maps", "", ""),
                 ("", "", "", "", "", ""),
                 ("== PLAN ACTIVO ==", "", "", "", "", ""),
-                ("Plan", str(ctx.get('plan_activo') or "MVP Básico"), "", "Suscripcion ACTIVA del negocio", "", ""),
+                ("Plan", str(ctx.get('plan_activo') or "Sin plan"), "", "Suscripcion del negocio", "", ""),
             ]
             for r_idx, fila in enumerate(kpi_rows, start=5):
                 for c_idx, val in enumerate(fila, start=1):
@@ -1937,13 +1569,25 @@ def exportar_matriz_qr_excel(request):
         messages.error(request, 'No tienes un negocio asociado para exportar.')
         return redirect('pages:dashboard')
 
-    local_id = request.GET.get('local')
-    respuestas_qs = RespuestaEncuesta.objects.filter(
-        local__negocio=negocio
-    ).select_related('local', 'local__comuna').order_by('-fecha_respuesta')
+    from apps.encuestas.services import clasificar_respuesta_qr
 
-    if local_id and local_id.lower() not in ('all', 'todos', ''):
-        respuestas_qs = respuestas_qs.filter(local_id=local_id)
+    local_id = request.GET.get('local')
+    temp_key = request.GET.get('temporalidad', '')
+    temp_map = {c[0]: c for c in TEMPORALIDAD_CHOICES}
+    desde_temp = None
+    if temp_key in temp_map:
+        desde_temp = timezone.now() - timezone.timedelta(days=temp_map[temp_key][2])
+
+    _, respuestas_qs = _filtrar_respuestas_qr(
+        negocio,
+        filtro_local_id=local_id,
+        desde_temp=desde_temp,
+        filtro_fecha_desde=_parse_date(request.GET.get('fecha_desde')),
+        filtro_fecha_hasta=_parse_date(request.GET.get('fecha_hasta')),
+        filtro_fecha_exacta=_parse_date(request.GET.get('fecha_exacta')),
+        filtro_nps_cat=request.GET.get('nps_cat', 'TODOS'),
+    )
+    respuestas_qs = respuestas_qs.order_by('-fecha_respuesta')
 
     wb = openpyxl.Workbook()
     ws = wb.active
@@ -1960,15 +1604,12 @@ def exportar_matriz_qr_excel(request):
         bottom=Side(style='thin', color='E2E8F0'),
     )
 
-    from apps.encuestas.services import AnalizadorCategoriasQR
-    rubro_excel_cfg = AnalizadorCategoriasQR.construir_config_rubro(getattr(negocio, 'rubro', None))
-
-    ws.merge_cells("A1:O1")
-    ws["A1"] = f"ClientBeat · Matriz de Respuestas QR — {negocio.nombre} ({rubro_excel_cfg['rubro_nombre']})"
+    ws.merge_cells("A1:L1")
+    ws["A1"] = f"ClientBeat · Matriz de Respuestas QR — {negocio.nombre}"
     ws["A1"].font = font_title
 
-    ws.merge_cells("A2:O2")
-    ws["A2"] = f"Generado el {timezone.now().strftime('%d/%m/%Y %H:%M')} | Total respuestas: {respuestas_qs.count()}"
+    ws.merge_cells("A2:L2")
+    ws["A2"] = f"Generado el {timezone.now().strftime('%d/%m/%Y %H:%M')} | Total respuestas filtradas: {respuestas_qs.count()}"
     ws["A2"].font = font_subtitle
 
     headers = [
@@ -1979,10 +1620,7 @@ def exportar_matriz_qr_excel(request):
         "Clasificación NPS",
         "CSAT (0-10)",
         "Emoción CSAT",
-        "Motivo Principal (QR)",
-        "Dimensiones del Rubro",
-        "Atributos Detectados",
-        "Sentimiento Comentario",
+        "Motivo Seleccionado",
         "Comentario Cliente",
         "Preguntas Adicionales",
         "Tipo Respuesta",
@@ -1995,24 +1633,20 @@ def exportar_matriz_qr_excel(request):
         cell.fill = fill_header
         cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
 
-    sent_labels = {'POSITIVO': 'Positivo', 'NEUTRO': 'Neutro', 'NEGATIVO': 'Negativo'}
     row_idx = 5
     for r in respuestas_qs:
+        info = clasificar_respuesta_qr(r)
         comuna_nom = r.local.comuna.nombre if (r.local and r.local.comuna) else (r.local.ciudad if r.local else "")
-        csat_num = r.csat_puntaje if r.csat_puntaje is not None else ""
-        nps_num = r.nps_puntaje if r.nps_puntaje is not None else ""
-        clasif_nps = r.nps_categoria() if hasattr(r, 'nps_categoria') else ""
-        emocion_csat = r.get_csat_emocion_display() if r.csat_emocion else ""
-        motivo = r.get_motivo_evaluacion_display() if r.motivo_evaluacion else ""
-        an_cat = AnalizadorCategoriasQR.analizar_respuesta(r, rubro_cfg=rubro_excel_cfg)
-        dims_str = ", ".join(an_cat.get('dimensiones_labels') or [])
-        attrs_str = ", ".join(an_cat.get('atributos_detectados') or [])
-        sent_txt = sent_labels.get(an_cat.get('sentimiento_texto'), "—") if r.comentario else "—"
+        csat_num = info['csat_puntaje_efectivo'] if info['csat_puntaje_efectivo'] is not None else ""
+        nps_num = info['nps_puntaje'] if info['nps_puntaje'] is not None else ""
+        clasif_nps = info['nps_categoria']
+        emocion_csat = info['csat_emocion_label'] or ""
+        motivo = info['motivo_label'] or "Sin motivo seleccionado"
         meta_r = r.metadata if isinstance(r.metadata, dict) else {}
         custom_dict = meta_r.get('respuestas_custom') if isinstance(meta_r.get('respuestas_custom'), dict) else {}
         custom_str = " | ".join(f"{qk}: {qv}" for qk, qv in custom_dict.items() if qv not in (None, ""))
-        tipo_resp = "Anónimo" if r.es_anonima else "Identificado"
-        email = r.email_opcional if not r.es_anonima else ""
+        tipo_resp = "Anónimo" if info['es_cliente_anonimo'] else f"Identificado ({info['nombre_cliente']})"
+        email = r.email_opcional if not info['es_cliente_anonimo'] else ""
 
         datos_fila = [
             timezone.localtime(r.fecha_respuesta).strftime('%d/%m/%Y %H:%M') if r.fecha_respuesta else "",
@@ -2023,9 +1657,6 @@ def exportar_matriz_qr_excel(request):
             csat_num,
             emocion_csat,
             motivo,
-            dims_str,
-            attrs_str,
-            sent_txt,
             r.comentario or "",
             custom_str,
             tipo_resp,
@@ -2036,7 +1667,7 @@ def exportar_matriz_qr_excel(request):
             c = ws.cell(row=row_idx, column=col_idx, value=valor)
             c.border = borde_thin
             c.alignment = Alignment(vertical="center")
-            if col_idx in (1, 4, 6, 11, 14):
+            if col_idx in (1, 4, 6, 11):
                 c.alignment = Alignment(horizontal="center", vertical="center")
         row_idx += 1
 
@@ -2145,14 +1776,21 @@ def conectar_google_maps(request):
 
     if res.rating_sync_ok:
         cache.set(rl_key, 1, timeout=60)
-        modo_txt = ' (Modo Simulación: configura GOOGLE_PLACES_API_KEY para datos en vivo)' if getattr(settings, 'USE_MOCK_GOOGLE_PLACES', True) else ''
+        lugar_txt = f'"{res.place_nombre_oficial}"' if res.place_nombre_oficial else f'"{local.nombre}"'
+        dir_txt = f' ({res.place_direccion_oficial})' if res.place_direccion_oficial else ''
+        muestra_txt = ''
+        if res.total_opiniones_oficial is not None and res.resenas_entregadas_api < res.total_opiniones_oficial:
+            muestra_txt = (
+                f' Google Places API entregó una muestra de {res.resenas_entregadas_api} '
+                f'de {res.total_opiniones_oficial} reseñas totales.'
+            )
         messages.success(
             request,
-            f'✅ Google Maps conectado para "{local.nombre}" (Place ID: {res.place_id_usado}). '
-            f'Se importaron {res.nuevas_resenas} reseñas nuevas y se actualizaron {res.actualizadas_resenas}.{modo_txt}'
+            f'✅ Google Maps verificado: {lugar_txt}{dir_txt} · Place ID: {res.place_id_usado}. '
+            f'Reseñas nuevas: {res.nuevas_resenas}, actualizadas: {res.actualizadas_resenas}.{muestra_txt}'
         )
     else:
-        messages.error(request, f'No pudimos conectar el enlace de Google Maps: {res.error}')
+        messages.error(request, f'Error al consultar Google Places API: {res.error}')
 
     return redirect(f'/dashboard/?tab=google&local={local.id}')
 
