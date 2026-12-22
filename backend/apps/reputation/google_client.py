@@ -17,6 +17,9 @@ logger = logging.getLogger('clientbeat')
 ALLOWED_GOOGLE_MAPS_HOSTS = {
     'maps.app.goo.gl',
     'goo.gl',
+    'g.page',
+    'www.g.page',
+    'g.co',
     'www.google.com',
     'google.com',
     'maps.google.com',
@@ -362,7 +365,7 @@ class GoogleMapsUrlResolver:
     def expandir_url(cls, url: str) -> str:
         parsed = urllib.parse.urlparse(url)
         host = (parsed.hostname or '').lower()
-        if host not in ('maps.app.goo.gl', 'goo.gl'):
+        if host not in ('maps.app.goo.gl', 'goo.gl', 'g.page', 'www.g.page', 'g.co'):
             return url
         try:
             import urllib.request as _urllib_req

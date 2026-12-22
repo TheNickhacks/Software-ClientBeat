@@ -80,7 +80,7 @@ class RespuestaEncuestaPublicaForm(forms.ModelForm):
 
     class Meta:
         model = RespuestaEncuesta
-        fields = ['nps_puntaje', 'csat_puntaje', 'motivo_evaluacion', 'csat_emocion', 'comentario', 'email_opcional', 'es_anonima']
+        fields = ['nps_puntaje', 'csat_puntaje', 'motivo_evaluacion', 'csat_emocion', 'comentario']
 
         widgets = {
             'comentario': forms.Textarea(attrs={
@@ -88,15 +88,9 @@ class RespuestaEncuestaPublicaForm(forms.ModelForm):
                 'class': 'form-input',
                 'placeholder': 'Cuéntanos más sobre tu experiencia... (opcional)',
             }),
-            'email_opcional': forms.EmailInput(attrs={
-                'class': 'form-input',
-                'placeholder': 'tu@email.cl (solo si quieres que te contactemos)',
-            }),
         }
         labels = {
             'comentario': '¿Quieres agregar un comentario?',
-            'email_opcional': 'Tu email (opcional)',
-            'es_anonima': 'Prefiero que esta respuesta sea anónima (no usar mi email)',
         }
 
     def __init__(self, *args, plantilla=None, **kwargs):
@@ -150,8 +144,8 @@ class RespuestaEncuestaPublicaForm(forms.ModelForm):
         resp.local = local
         resp.plantilla = plantilla
         resp.origen = resp.origen or 'QR_IMPRESO'
-        if resp.es_anonima:
-            resp.email_opcional = None
+        resp.email_opcional = None
+        resp.es_anonima = True
 
         # Sincronizar emoción CSAT de forma determinista desde el puntaje 0-10
         from apps.encuestas.services import sincronizar_emocion_desde_puntaje

@@ -105,3 +105,19 @@ class EncuestasConsolidacionTests(SimpleTestCase):
             'https://www.google.com/maps/place/Restaurante+Ejemplo/@-34.170,-70.740,17z/data=!3m1!4b1?place_id=ChIJN1t_tDeuEmsRUsoyG83frY4',
         )
         self.assertEqual(parsed['place_id'], 'ChIJN1t_tDeuEmsRUsoyG83frY4')
+
+    def test_formulario_qr_no_incluye_campo_email_encuestado(self):
+        from apps.encuestas.forms import RespuestaEncuestaPublicaForm
+        form = RespuestaEncuestaPublicaForm()
+        self.assertNotIn('email_opcional', form.fields)
+        self.assertNotIn('es_anonima', form.fields)
+
+    def test_validacion_enlaces_google_maps_duenos(self):
+        # Enlaces cortos maps.app.goo.gl, g.page y enlaces largos google.com/maps
+        for link in (
+            'https://maps.app.goo.gl/AbCdEf12345',
+            'https://g.page/r/CQ123456789/review',
+            'https://www.google.com/maps/place/Mi+Local/@-34.17,-70.74,17z',
+        ):
+            validado = GoogleMapsUrlResolver.validar_url_google(link)
+            self.assertTrue(validado.startswith('https://'))

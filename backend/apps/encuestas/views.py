@@ -53,6 +53,7 @@ class EncuestaPublicaQRView(View):
             'plantilla': plantilla,
             'form': form,
             'qr_token': qr_token,
+            'google_review_url': local.google_review_url,
         })
 
     @method_decorator(csrf_exempt)
@@ -85,6 +86,7 @@ class EncuestaPublicaQRView(View):
                 'plantilla': plantilla,
                 'form': form,
                 'qr_token': qr_token,
+                'google_review_url': local.google_review_url,
             }, status=429)
 
         plantilla = self._get_plantilla_for_local(local)
@@ -96,6 +98,7 @@ class EncuestaPublicaQRView(View):
                 'plantilla': plantilla,
                 'form': form,
                 'qr_token': qr_token,
+                'google_review_url': local.google_review_url,
             }, status=400)
         metadata = {
             'ua': request.META.get('HTTP_USER_AGENT', '')[:500],

@@ -537,10 +537,33 @@ class Local(models.Model):
 
     @property
     def google_review_url(self):
-        if self.google_place_id:
-            return f"https://search.google.com/local/writereview?placeid={self.google_place_id}"
-        query = f"{self.nombre} {self.comuna.nombre if self.comuna else ''}".strip()
-        return f"https://www.google.com/maps/search/?api=1&query={query}"
+        """
+        Retorna el enlace oficial de Google Maps entregado por el dueño al conectar el local.
+        Si solo existe google_place_id sin URL cruda, usa el enlace oficial writereview de Google.
+        Si el local aún no ha conectado Google Maps, retorna None (sin adivinar búsquedas).
+        """
+        try:
+            from apps.reputation.google_client import GoogleMapsUrlResolver
+            snaps = (
+                SnapshotReputacion.objects
+                .filter(local=self, competidor__isnull=True)
+                .order_by('-fecha_captura')[:5]
+            )
+            for snap in snaps:
+                datos = snap.datos if isinstance(snap.datos, dict) else {}
+                raw_link = (datos.get('google_maps_url') or '').strip()
+                if raw_link:
+                    try:
+                        return GoogleMapsUrlResolver.validar_url_google(raw_link)
+                    except Exception:
+                        continue
+        except Exception:
+            pass
+
+        pid = (self.google_place_id or '').strip()
+        if pid:
+            return f"https://search.google.com/local/writereview?placeid={pid}"
+        return None
 
 
 class Competidor(models.Model):

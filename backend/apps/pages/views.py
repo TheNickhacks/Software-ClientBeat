@@ -897,6 +897,7 @@ def dashboard(request):
                 google_place_verificado = {
                     'local_nombre': _google_local_activo.nombre,
                     'place_id': _google_local_activo.google_place_id,
+                    'google_maps_url': snap_datos.get('google_maps_url') or _google_local_activo.google_review_url,
                     'nombre_google': snap_datos.get('nombre_google'),
                     'direccion_google': snap_datos.get('direccion_google'),
                     'fecha_captura': snap_activo.fecha_captura if snap_activo else None,

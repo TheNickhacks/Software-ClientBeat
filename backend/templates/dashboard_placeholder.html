@@ -1770,6 +1770,11 @@
             {% if google_place_verificado.direccion_google %}
             <div class="text-slate-600">Dirección oficial Google: <b>{{ google_place_verificado.direccion_google }}</b></div>
             {% endif %}
+            {% if google_place_verificado.google_maps_url %}
+            <div class="text-emerald-700 font-semibold">
+              <i class="fa fa-qrcode mr-1"></i>Botón <b>"Valóranos en Google"</b> activo al final de tu encuesta QR
+            </div>
+            {% endif %}
           </div>
           <div class="flex flex-wrap items-center gap-2 shrink-0">
             <span class="font-mono text-[11px] bg-slate-100 text-slate-700 px-2.5 py-1 rounded-lg border border-slate-200">

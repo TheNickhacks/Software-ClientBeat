@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
 from typing import List, Optional, Dict, Tuple
+from django.conf import settings
 from django.db import transaction
 
 from apps.businesses.models import Local, Negocio, SnapshotReputacion
@@ -122,10 +123,21 @@ class GooglePlacesSyncService:
                 rating_sync_ok=False,
                 error=err_msg,
             )
+        url_entregada = None
+        ult_snap = (
+            SnapshotReputacion.objects
+            .filter(local=local, competidor__isnull=True)
+            .order_by('-fecha_captura')
+            .first()
+        )
+        if ult_snap and isinstance(ult_snap.datos, dict):
+            url_entregada = ult_snap.datos.get('google_maps_url')
+
         try:
             if google_maps_url and google_maps_url.strip():
+                url_entregada = GoogleMapsUrlResolver.validar_url_google(google_maps_url.strip())
                 pid, info = GoogleMapsUrlResolver.resolver_place_id(
-                    google_maps_url.strip(),
+                    url_entregada,
                     self.client,
                     fallback_query=fallback_q,
                 )
@@ -156,6 +168,7 @@ class GooglePlacesSyncService:
                         'fuente': 'GOOGLE_PLACES_API',
                         'ok': False,
                         'place_id': pid,
+                        'google_maps_url': url_entregada,
                         'error': err_no_place,
                     },
                 )
@@ -200,6 +213,7 @@ class GooglePlacesSyncService:
                     'fuente': 'GOOGLE_PLACES_API',
                     'ok': True,
                     'place_id': pid,
+                    'google_maps_url': url_entregada,
                     'nombre_google': place.nombre,
                     'direccion_google': place.direccion,
                     'rubro_google': place.rubro_google,
@@ -236,6 +250,7 @@ class GooglePlacesSyncService:
                         'fuente': 'GOOGLE_PLACES_API',
                         'ok': False,
                         'place_id': local.google_place_id,
+                        'google_maps_url': url_entregada,
                         'error': str(e),
                     },
                 )

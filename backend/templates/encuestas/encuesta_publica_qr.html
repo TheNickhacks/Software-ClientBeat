@@ -272,29 +272,32 @@
         </div>
         {% endif %}
 
-        <!-- Contact & Anonymity -->
-        <div class="bg-white/80 p-5 rounded-2xl border border-slate-100 shadow-sm grid md:grid-cols-2 gap-4 items-end">
-          <div>
-            <label class="block font-bold text-slate-800 mb-2 text-sm">
-              <i class="fa fa-envelope text-brand-primary mr-1"></i>{{ form.email_opcional.label }}
-            </label>
-            {% render_field form.email_opcional class="form-input w-full rounded-xl border-slate-200" placeholder="tu@email.cl (solo si quieres contacto)" %}
-            <div class="text-[11px] text-slate-500 mt-1">Solo para dar seguimiento. Nunca spam.</div>
-          </div>
-          <div class="flex items-center gap-2 text-sm text-slate-700">
-            {% render_field form.es_anonima class="w-5 h-5 accent-emerald-600 cursor-pointer" %}
-            <label for="{{ form.es_anonima.id_for_label }}" class="cursor-pointer font-medium text-xs md:text-sm">{{ form.es_anonima.label }}</label>
-          </div>
-        </div>
-
         <!-- Submit Button -->
         <div class="pt-2">
           <button type="submit" id="surveySubmitBtn" class="w-full btn-brand hover:brightness-110 font-bold py-4 rounded-2xl shadow-lg text-lg transition-all hover:scale-[1.01] active:scale-[0.99] flex items-center justify-center gap-2 disabled:opacity-60 disabled:cursor-not-allowed">
             <i class="fa fa-paper-plane"></i><span>Enviar mi opinión</span>
           </button>
         </div>
+
+        {% if google_review_url %}
+        <!-- Opción para dejar valoración en Google Maps con el link oficial del dueño -->
+        <div class="bg-amber-50/90 p-5 rounded-2xl border border-amber-200 shadow-sm text-center space-y-3">
+          <div class="text-sm md:text-base font-extrabold text-slate-900 flex items-center justify-center gap-1.5">
+            <i class="fa-solid fa-star text-amber-500"></i>
+            <span>¿También quieres dejarnos tu valoración en Google Maps?</span>
+          </div>
+          <p class="text-xs text-slate-600">
+            Tu reseña pública nos ayuda mucho a seguir creciendo.
+          </p>
+          <a href="{{ google_review_url }}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center justify-center gap-2.5 bg-white hover:bg-slate-50 text-slate-900 font-extrabold px-6 py-3.5 rounded-2xl border-2 border-amber-300 shadow-md transition-all hover:scale-[1.02] active:scale-[0.99]">
+            <i class="fa-brands fa-google text-lg text-blue-600"></i>
+            <span>Valóranos en Google</span>
+          </a>
+        </div>
+        {% endif %}
+
         <div class="text-center text-[11px] text-slate-500 pt-1">
-          <i class="fa fa-shield-halved mr-1"></i>Tu respuesta cumple con la ley N°19.628 de protección de datos personales.
+          <i class="fa fa-shield-halved mr-1"></i>Tu respuesta es confidencial y cumple con la ley N°19.628 de protección de datos personales.
         </div>
       </form>
     </div>
